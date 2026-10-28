@@ -221,7 +221,7 @@ export default function Home({ username }: { username: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [quality, setQuality] = useState("自动选择最佳画质");
   const [notice, setNotice] = useState("");
-  const [deviceSave, setDeviceSave] = useState<SaveProgress & { title: string; url: string; phase: "browser" | "choosing" | "saving" | "saved" | "error"; message: string; folderTask?: Task } | null>(null);
+  const [deviceSave, setDeviceSave] = useState<SaveProgress & { title: string; url: string; phase: "browser" | "choosing" | "saving" | "saved" | "error" | "cancelled"; message: string; folderTask?: Task } | null>(null);
   const deviceSaveBusy = useRef(false);
   const deviceSaveAttempt = useRef(0);
   const deviceSaveController = useRef<AbortController | null>(null);
@@ -290,6 +290,14 @@ export default function Home({ username }: { username: string }) {
     beginBrowserDownload(task.title, taskFileUrl(task), task);
   }
 
+  function cancelDeviceSave() {
+    deviceSaveAttempt.current += 1;
+    deviceSaveController.current?.abort();
+    deviceSaveController.current = null;
+    deviceSaveBusy.current = false;
+    setDeviceSave((current) => current ? { ...current, phase: "cancelled", message: "已停止保存，可重试或改用浏览器下载。" } : null);
+  }
+
   async function saveTaskToFolder(task: Task) {
     const picker = (window as SavePickerWindow).showSaveFilePicker;
     if (!picker) return;
@@ -301,24 +309,31 @@ export default function Home({ username }: { username: string }) {
     const outputName = task.outputPath?.split(/[\\/]/).pop();
     const suggestedName = (outputName || `${task.title}.mp4`).replace(/[<>:"/\\|?*]/g, "_");
     let fileSelected = false;
-    setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "choosing", message: "请在浏览器窗口中选择保存位置；若没有弹出窗口，可以直接下载。", received: 0, total: null });
+    let headerTimer: ReturnType<typeof setTimeout> | undefined;
+    setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "choosing", message: "请在浏览器窗口中选择保存位置；若没有弹出窗口，可以直接下载。", received: 0, total: null, folderTask: task });
     try {
       const handle = await picker.call(window, { suggestedName });
       if (attempt !== deviceSaveAttempt.current) return;
       fileSelected = true;
-      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saving", message: "正在连接，请保持页面打开；传输完成前文件可能显示为 0 字节", received: 0, total: null });
+      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saving", message: "正在连接，请保持页面打开；传输完成前文件可能显示为 0 字节", received: 0, total: null, folderTask: task });
+      headerTimer = setTimeout(() => controller.abort(new DOMException("连接长时间没有响应", "TimeoutError")), 30_000);
       const response = await fetch(taskFileUrl(task), { cache: "no-store", signal: controller.signal });
+      clearTimeout(headerTimer);
       const size = await writeDeviceFile(response, handle, (progress) => {
         if (attempt !== deviceSaveAttempt.current) return;
-        setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saving", message: "正在保存，请保持页面打开；传输完成前文件可能显示为 0 字节", ...progress });
-      });
+        setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saving", message: "正在保存，请保持页面打开；传输完成前文件可能显示为 0 字节", folderTask: task, ...progress });
+      }, { signal: controller.signal });
       if (attempt !== deviceSaveAttempt.current) return;
       setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saved", message: "文件已完整保存，可以打开播放或查看", received: size, total: size });
     } catch (error) {
       if (attempt !== deviceSaveAttempt.current) return;
       if (!fileSelected && error instanceof DOMException && error.name === "AbortError") { setDeviceSave(null); return; }
-      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "error", message: "保存未完成，请重新点击保存，或改用浏览器下载。若已出现 0 字节文件，请删除后重试。", received: 0, total: null });
+      const message = error instanceof Error && error.name === "TimeoutError"
+        ? "传输已停滞，连续 30 秒没有响应。请重试或改用浏览器下载；在家可使用 NAS 内网地址。"
+        : "保存未完成，请重试或改用浏览器下载。若已出现 0 字节文件，请删除后重试。";
+      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "error", message, received: 0, total: null, folderTask: task });
     } finally {
+      clearTimeout(headerTimer);
       if (attempt === deviceSaveAttempt.current) {
         deviceSaveBusy.current = false;
         deviceSaveController.current = null;
@@ -838,11 +853,13 @@ export default function Home({ username }: { username: string }) {
         </header>
 
         {deviceSave && <aside className={`device-save-status ${deviceSave.phase}`} aria-label="保存到设备进度">
-          <div role="status" aria-live="polite"><strong>{deviceSave.phase === "browser" ? "已交给浏览器下载" : deviceSave.phase === "choosing" ? "等待选择保存位置" : deviceSave.phase === "saving" ? "正在保存到此设备" : deviceSave.phase === "saved" ? "保存完成" : "保存失败"}</strong><span className="device-save-title" title={deviceSave.title}>{deviceSave.title}</span><p>{deviceSave.message}</p></div>
+          <div role="status" aria-live="polite"><strong>{deviceSave.phase === "browser" ? "已交给浏览器下载" : deviceSave.phase === "choosing" ? "等待选择保存位置" : deviceSave.phase === "saving" ? "正在保存到此设备" : deviceSave.phase === "saved" ? "保存完成" : deviceSave.phase === "cancelled" ? "已取消保存" : "保存失败"}</strong><span className="device-save-title" title={deviceSave.title}>{deviceSave.title}</span><p>{deviceSave.message}</p></div>
           {deviceSave.phase === "saving" && <progress aria-label="文件传输进度" max={deviceSave.total || 1} value={deviceSave.total ? deviceSave.received : undefined} />}
           {(deviceSave.phase === "saving" || deviceSave.phase === "saved") && <small>{deviceSave.received ? formatBytes(deviceSave.received) : "0 B"}{deviceSave.total !== null ? ` / ${formatBytes(deviceSave.total)}` : ""}</small>}
           {deviceSave.phase === "browser" && deviceSave.folderTask && <button className="device-save-folder" type="button" onClick={() => { if (deviceSave.folderTask) void saveTaskToFolder(deviceSave.folderTask); }}>选择保存位置另存一份</button>}
-          {(deviceSave.phase === "error" || deviceSave.phase === "choosing") && <a href={deviceSave.url} download onClick={() => beginBrowserDownload(deviceSave.title, deviceSave.url)}>直接下载 ⇩</a>}
+          {(deviceSave.phase === "saving" || deviceSave.phase === "choosing") && <button className="device-save-folder" type="button" onClick={cancelDeviceSave}>取消保存</button>}
+          {(deviceSave.phase === "error" || deviceSave.phase === "cancelled") && deviceSave.folderTask && <button className="device-save-folder" type="button" onClick={() => { if (deviceSave.folderTask) void saveTaskToFolder(deviceSave.folderTask); }}>重试保存</button>}
+          {!["browser", "saved"].includes(deviceSave.phase) && <a className="device-save-direct" href={deviceSave.url} download onClick={() => beginBrowserDownload(deviceSave.title, deviceSave.url)}>改用浏览器下载 ⇩</a>}
           {deviceSave.phase !== "saving" && deviceSave.phase !== "choosing" && <button className="device-save-close" type="button" onClick={() => setDeviceSave(null)} aria-label="关闭保存提示">×</button>}
         </aside>}
 
