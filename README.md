@@ -2,6 +2,12 @@
 
 把喜欢的内容带回家。NASFlow 是从零实现的 NAS 媒体采集与自动整理中心，使用独立业务代码，通过 `yt-dlp` 与 `gallery-dl` 调用公开下载引擎。
 
+## 接入 Link2Obsidian
+
+在 API 容器中设置 `NASFLOW_LINK2OBSIDIAN_TOKEN`，并在 Link2Obsidian 中配置匹配的 `L2O_NAS_DL_TOKEN`。使用至少 32 个字符的随机令牌。此令牌仅能向 `POST /api/integrations/link2obsidian/tasks` 提交下载，下载中心仍使用原管理员登录。
+
+下载的原文件位于 `/downloads/文档` 或 `/downloads/视频`。文档与视频直链只接受公开 HTTP/HTTPS 地址，重定向也执行检查。原文件下载默认上限 4 GiB，由 `NASFLOW_DIRECT_MAX_BYTES` 配置。平台视频沿用现有下载器，进度和失败详情在下载中心查看。
+
 ## 当前能力
 
 - 视频与图集链接自动分流

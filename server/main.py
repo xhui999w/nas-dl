@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import hmac
 import mimetypes
 import os
 import re
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit, parse_qs, urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,6 +33,8 @@ from server.media import file_available, resolve_task_file, video_available, vid
 from server import auth
 from server.playlists import read_playlist, speed_bytes, youtube_playlist_url
 from server.douyin_notes import note_id, redirected_note_url
+from server.capture import supported_video_page
+from server.direct_file import public_target
 
 DATA_DIR = Path(os.getenv("NASFLOW_DATA", "/data"))
 DOWNLOAD_DIR = Path(os.getenv("NASFLOW_DOWNLOADS", "/downloads"))
@@ -185,6 +188,11 @@ class CreateTask(BaseModel):
     save_to_obsidian: bool = False
 
 
+class CaptureTask(BaseModel):
+    url: str = Field(min_length=8, max_length=4096)
+    kind: Literal["video", "video-file", "document"]
+
+
 class StartCollection(BaseModel):
     task_ids: list[str] | None = Field(default=None, max_length=10000)
 
@@ -266,7 +274,13 @@ async def protect_management(request: Request, call_next):
         expected_scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
         if origin and origin != f"{expected_scheme}://{expected_host}":
             return JSONResponse({"detail": "请求来源不匹配，请在 NASFlow 页面操作"}, status_code=403)
-    if not public_api_request(request.url.path, request.method):
+    if request.url.path == "/api/integrations/link2obsidian/tasks" and request.method == "POST":
+        token = os.getenv("NASFLOW_LINK2OBSIDIAN_TOKEN", "")
+        provided = request.headers.get("authorization", "")
+        if len(token) < 32 or not hmac.compare_digest(provided.encode(), f"Bearer {token}".encode()):
+            return JSONResponse({"detail": "下载集成未启用或凭据无效"}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
+    elif not public_api_request(request.url.path, request.method):
         username = auth.session_username(engine, request.cookies.get(auth.COOKIE_NAME))
         if not username:
             return JSONResponse({"detail": "请先登录管理员账号"}, status_code=401,
@@ -576,6 +590,9 @@ def build_command(task: Task) -> tuple[list[str], Path]:
             raise ValueError("合集不存在")
         target = DOWNLOAD_DIR / "合集" / (collection.folder_name or f"{safe_folder(collection.title)[:100]} [{collection.id[:8]}]")
     target.mkdir(parents=True, exist_ok=True)
+    if task.engine in {"document", "video-file"}:
+        return [sys.executable, "-m", "server.direct_file", "--url", task.url,
+                "--target", str(target), "--task-id", task.id, "--kind", task.engine], target
     cookie_file = cookie_file_for_url(task.url)
     proxy = configured_proxy()
     if task.engine == "yt-dlp" and note_id(task.url):
@@ -1446,9 +1463,33 @@ def create_task(payload: CreateTask) -> Task:
         raise HTTPException(422, "请输入有效的 HTTP/HTTPS 链接")
     if youtube_playlist_url(payload.url):
         raise HTTPException(422, "这是 YouTube 合集链接，请通过新版下载中心读取合集目录")
+    return enqueue_task(payload, choose_engine(payload.url, payload.kind))
+
+
+@app.post("/api/integrations/link2obsidian/tasks", status_code=201)
+def accept_capture(payload: CaptureTask) -> dict[str, str]:
+    try:
+        public_target(payload.url)
+        if payload.kind == "video" and not supported_video_page(payload.url):
+            raise ValueError("请使用受支持的公开单条视频链接")
+    except (OSError, ValueError) as error:
+        raise HTTPException(422, str(error)) from error
+    url = payload.url
+    if payload.kind == "video":
+        parsed = urlsplit(url)
+        # Keep only the video identifier. Playlist, redirect and tracking
+        # parameters belong to the original share, not the download job.
+        query = urlencode({"v": parse_qs(parsed.query)["v"][0]}) if parsed.path == "/watch" else ""
+        url = urlunsplit(("https", parsed.hostname, parsed.path, query, ""))
+    task = enqueue_task(CreateTask(url=url, folder="文档" if payload.kind == "document" else "视频"),
+                        "yt-dlp" if payload.kind == "video" else payload.kind)
+    return {"id": task.id, "status": "queued"}
+
+
+def enqueue_task(payload: CreateTask, task_engine: str) -> Task:
     task = Task(
         url=payload.url,
-        engine=choose_engine(payload.url, payload.kind),
+        engine=task_engine,
         quality=payload.quality,
         folder=safe_folder(payload.folder),
         save_to_obsidian=payload.save_to_obsidian,
