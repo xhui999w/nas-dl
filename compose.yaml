@@ -8,6 +8,8 @@ services:
     environment:
       - NASFLOW_API_PORT=18888
       - NASFLOW_INTERNAL_API_URL=http://api:8888
+      - NASFLOW_LINK2OBSIDIAN_URL=${NASFLOW_LINK2OBSIDIAN_URL:-}
+      - NASFLOW_LINK2OBSIDIAN_API_TOKEN=${NASFLOW_LINK2OBSIDIAN_API_TOKEN:-}
     depends_on:
       api:
         condition: service_healthy

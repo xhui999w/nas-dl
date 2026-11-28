@@ -4,6 +4,8 @@
 
 ## 接入 Link2Obsidian
 
+合并体验使用 NASFlow 网页作为统一入口。给 web 容器配置 `NASFLOW_LINK2OBSIDIAN_URL`（可访问的 Link2Obsidian 服务地址）和 `NASFLOW_LINK2OBSIDIAN_API_TOKEN`（Link2Obsidian 的 `L2O_API_TOKEN`）。登录后在「统一采集」提交文章、视频、文档链接，在同页切换「Obsidian 笔记」和「下载记录」。两端令牌均只在服务端使用，浏览器沿用 NASFlow 登录。
+
 在 API 容器中设置 `NASFLOW_LINK2OBSIDIAN_TOKEN`，并在 Link2Obsidian 中配置匹配的 `L2O_NAS_DL_TOKEN`。使用至少 32 个字符的随机令牌。此令牌仅能向 `POST /api/integrations/link2obsidian/tasks` 提交下载，下载中心仍使用原管理员登录。
 
 下载的原文件位于 `/downloads/文档` 或 `/downloads/视频`。文档与视频直链只接受公开 HTTP/HTTPS 地址，重定向也执行检查。原文件下载默认上限 4 GiB，由 `NASFLOW_DIRECT_MAX_BYTES` 配置。平台视频沿用现有下载器，进度和失败详情在下载中心查看。
