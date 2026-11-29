@@ -491,7 +491,7 @@ export default function Home({ username, unifiedCapture = false }: { username: s
     };
     setTasks((current) => [...current, optimisticTask]);
     setUrl("");
-    setNotice("正在提交任务，NASFlow 会自动识别内容类型");
+    setNotice("正在提交任务，拾链 会自动识别内容类型");
     const apiBase = await getSelectedApiBase();
     try {
       const response = await fetch(`${apiBase}/api/tasks`, {
@@ -705,7 +705,7 @@ export default function Home({ username, unifiedCapture = false }: { username: s
       });
       if (!response.ok) throw new Error("save failed");
       cookieEditingRef.current = false;
-      setNotice("Cookie 已保存在 NASFlow 本地数据目录，下载时会按域名自动使用");
+      setNotice("Cookie 已保存在 拾链 本地数据目录，下载时会按域名自动使用");
       setCookieOpen(false);
     } catch {
       setNotice("Cookie 保存失败，请检查域名格式和下载服务");
@@ -850,7 +850,7 @@ export default function Home({ username, unifiedCapture = false }: { username: s
     <main>
       {menuOpen && <button className="menu-backdrop" aria-label="关闭导航" onClick={() => setMenuOpen(false)} />}
       <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
-        <div className="brand"><img className="brand-mark" src="/nasflow-icon.png" alt="" /><span>NAS<span>Flow</span></span></div>
+        <div className="brand"><img className="brand-mark" src="/nasflow-icon.png" alt="" /><span>拾<span>链</span></span></div>
         <nav aria-label="主要导航">
           <button className={activeNav === "overview" ? "active" : ""} onClick={() => navigateTo("overview")}><span>↓</span>{unifiedCapture ? "统一采集" : "首页（下载中心）"} <b>{active}</b></button>
           {unifiedCapture && <button className={activeNav === "notes" ? "active" : ""} onClick={() => navigateTo("notes")}><span>◇</span>Obsidian 笔记</button>}
@@ -873,7 +873,7 @@ export default function Home({ username, unifiedCapture = false }: { username: s
       <section className="workspace" id="overview">
         <header>
           <button className="mobile-menu" aria-label="打开导航" onClick={() => setMenuOpen(true)}>☰</button>
-          <div><h1>{{ overview: unifiedCapture ? "统一采集" : "下载中心", notes: "Obsidian 笔记", library: unifiedCapture ? "下载记录" : "媒体库", subscriptions: "订阅中心", cookies: "账号与 Cookies", notifications: "通知推送", settings: "系统设置" }[activeNav] || "NASFlow"}</h1><p>{{ overview: "添加链接、查看进度并管理最近下载。", notes: "查看按平台和收藏时间保存的笔记。", library: "管理已经完成、失败或取消的任务记录。", subscriptions: "统一管理平台、订阅源和同步状态。", cookies: "按网站独立管理登录凭据。", notifications: "集中配置任务和订阅消息提醒。", settings: "调整下载服务与系统偏好。" }[activeNav]}</p></div>
+          <div><h1>{{ overview: unifiedCapture ? "统一采集" : "下载中心", notes: "Obsidian 笔记", library: unifiedCapture ? "下载记录" : "媒体库", subscriptions: "订阅中心", cookies: "账号与 Cookies", notifications: "通知推送", settings: "系统设置" }[activeNav] || "拾链"}</h1><p>{{ overview: "添加链接、查看进度并管理最近下载。", notes: "查看按平台和收藏时间保存的笔记。", library: "管理已经完成、失败或取消的任务记录。", subscriptions: "统一管理平台、订阅源和同步状态。", cookies: "按网站独立管理登录凭据。", notifications: "集中配置任务和订阅消息提醒。", settings: "调整下载服务与系统偏好。" }[activeNav]}</p></div>
           <div className="header-actions"><button aria-label="查看通知">♢<i /></button><span className="avatar">{username.slice(0, 1).toUpperCase()}</span><LogoutButton /></div>
         </header>
 
@@ -1031,7 +1031,7 @@ export default function Home({ username, unifiedCapture = false }: { username: s
               <div className="subscription-heading">
                 <div><span>本地凭据</span><h2 id="cookie-title">账号与 Cookies</h2><p>每个网站单独一行，下载时按链接域名自动匹配。</p></div>
               </div>
-              <div className="cookie-security">Cookie 等同于登录凭据，只保存在 NASFlow 的本地数据目录。不要从陌生设备访问或截图分享。</div>
+              <div className="cookie-security">Cookie 等同于登录凭据，只保存在 拾链 的本地数据目录。不要从陌生设备访问或截图分享。</div>
               <div className="cookie-import-card">
                 <div><strong>通过浏览器插件获取</strong><p>推荐使用 Get cookies.txt LOCALLY 等本地导出插件，在已登录的网站导出 Netscape cookies.txt 后直接导入。</p></div>
                 <label>导入 cookies.txt<input type="file" accept=".txt,text/plain" onChange={importCookieFile} /></label>
@@ -1059,7 +1059,7 @@ export default function Home({ username, unifiedCapture = false }: { username: s
         {activeNav === "notifications" && <section className="standalone-view simple-page"><h2>通知推送</h2><p>下载完成、失败以及订阅发现新内容时，都可以在这里统一配置提醒。</p><div className="simple-card"><strong>推送渠道</strong><span>该功能正在接入，后续可独立启用，不会挤在下载页面中。</span></div></section>}
         {activeNav === "settings" && <section className="standalone-view simple-page"><h2>系统设置</h2><p>下载任务先保存在 NAS；完成后可在媒体库将文件保存到这台电脑或手机。</p><div className="device-settings"><label><span>连接方式</span><input value="自动安全连接" readOnly /></label><div className="device-settings-footer"><span><i className={connected ? "online" : ""} />保存位置：NAS · {connected ? "服务正常" : "无法连接"}</span></div></div><AccountSecurity username={username} /></section>}
 
-        <footer><p><i /> NASFlow 服务运行中 · 已连续运行 12 天 8 小时</p><div><span>yt-dlp <b>最新版</b></span><span>gallery-dl <b>最新版</b></span><a href="#help">需要帮助？</a></div></footer>
+        <footer><p><i /> 拾链 服务运行中 · 已连续运行 12 天 8 小时</p><div><span>yt-dlp <b>最新版</b></span><span>gallery-dl <b>最新版</b></span><a href="#help">需要帮助？</a></div></footer>
       </section>
       {shareTask && <div className="subscription-modal share-modal">
         <button className="subscription-backdrop" onClick={() => setShareTask(null)} aria-label="关闭分享管理" />

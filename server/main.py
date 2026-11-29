@@ -237,7 +237,7 @@ class DownloadEntriesPayload(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=200)
 
 
-app = FastAPI(title="NASFlow API", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="LinkHarbor API", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("NASFLOW_CORS", "*").split(","),
@@ -273,7 +273,7 @@ async def protect_management(request: Request, call_next):
         expected_host = request.headers.get("x-forwarded-host", request.headers.get("host", ""))
         expected_scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
         if origin and origin != f"{expected_scheme}://{expected_host}":
-            return JSONResponse({"detail": "请求来源不匹配，请在 NASFlow 页面操作"}, status_code=403)
+            return JSONResponse({"detail": "请求来源不匹配，请在拾链页面操作"}, status_code=403)
     if request.url.path == "/api/integrations/link2obsidian/tasks" and request.method == "POST":
         token = os.getenv("NASFLOW_LINK2OBSIDIAN_TOKEN", "")
         provided = request.headers.get("authorization", "")
@@ -707,12 +707,12 @@ def write_obsidian_note(task_id: str) -> None:
             "file_size": size,
             "downloaded_at": downloaded_at,
             "nasflow_task_id": task.id,
-            "tags": ["NASFlow", "视频收藏"],
+            "tags": ["拾链", "视频收藏"],
         }
         yaml_lines = ["---"]
         for key, value in frontmatter.items():
             yaml_lines.append(f"{key}: {json.dumps(value, ensure_ascii=False)}")
-        yaml_lines += ["---", "", f"# {task.title}", "", f"- 来源平台：{platform_for_url(task.url)}", f"- 原始链接：[打开原页面]({task.url})", f"- NAS 视频：`{public_video_path}`", f"- 文件大小：{round(size / 1024 / 1024, 1)} MB", f"- 下载时间：{downloaded_at}", "", "> 视频文件由 NASFlow 单独保存在 NAS 媒体库中，本笔记不复制视频本体。", ""]
+        yaml_lines += ["---", "", f"# {task.title}", "", f"- 来源平台：{platform_for_url(task.url)}", f"- 原始链接：[打开原页面]({task.url})", f"- NAS 视频：`{public_video_path}`", f"- 文件大小：{round(size / 1024 / 1024, 1)} MB", f"- 下载时间：{downloaded_at}", "", "> 视频文件保存在拾链的 NAS 媒体目录。", ""]
         note_path.write_text("\n".join(yaml_lines), encoding="utf-8")
         update_task(task_id, obsidian_note_path=str(note_path), obsidian_error=None)
     except Exception as exc:

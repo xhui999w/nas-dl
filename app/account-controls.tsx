@@ -41,7 +41,7 @@ export function AccountSecurity({ username }: { username: string }) {
       if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "保存失败，请检查账号和密码。");
       window.location.replace("/login");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "无法连接 NASFlow。");
+      setMessage(error instanceof Error ? error.message : "无法连接 拾链。");
       setBusy(false);
     }
   }

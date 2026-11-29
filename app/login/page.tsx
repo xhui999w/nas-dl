@@ -24,13 +24,13 @@ export default function LoginPage() {
       const destination = safeAdminReturnPath(new URLSearchParams(window.location.search).get("returnTo"));
       window.location.replace(destination);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "无法连接 NASFlow，请稍后重试。");
+      setMessage(error instanceof Error ? error.message : "无法连接拾链，请稍后重试。");
       setBusy(false);
     }
   }
 
   return <main className="auth-page"><section className="auth-card">
-    <div className="auth-brand">NAS<span>Flow</span></div>
+    <div className="auth-brand">拾<span>链</span></div>
     <h1>登录管理后台</h1><p>使用管理员账号管理下载、媒体库和设置。</p>
     <form onSubmit={(event) => void login(event)}>
       <label>账号<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required maxLength={64} /></label>

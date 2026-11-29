@@ -1,12 +1,10 @@
-# NASFlow
+# 拾链 LinkHarbor
 
-把喜欢的内容带回家。NASFlow 是从零实现的 NAS 媒体采集与自动整理中心，使用独立业务代码，通过 `yt-dlp` 与 `gallery-dl` 调用公开下载引擎。
+拾链把网页保存为 Obsidian 笔记，把视频与文档下载到 NAS。下载使用 `yt-dlp` 与 `gallery-dl` 等公开工具，文章提取与 Markdown 转换沿用 Link2Obsidian。
 
-## 接入 Link2Obsidian
+## 统一采集
 
-合并体验使用 NASFlow 网页作为统一入口。给 web 容器配置 `NASFLOW_LINK2OBSIDIAN_URL`（可访问的 Link2Obsidian 服务地址）和 `NASFLOW_LINK2OBSIDIAN_API_TOKEN`（Link2Obsidian 的 `L2O_API_TOKEN`）。登录后在「统一采集」提交文章、视频、文档链接，在同页切换「Obsidian 笔记」和「下载记录」。两端令牌均只在服务端使用，浏览器沿用 NASFlow 登录。
-
-在 API 容器中设置 `NASFLOW_LINK2OBSIDIAN_TOKEN`，并在 Link2Obsidian 中配置匹配的 `L2O_NAS_DL_TOKEN`。使用至少 32 个字符的随机令牌。此令牌仅能向 `POST /api/integrations/link2obsidian/tasks` 提交下载，下载中心仍使用原管理员登录。
+登录后在「统一采集」提交文章、视频或文档链接，在同一网页切换「Obsidian 笔记」和「下载记录」。下载与笔记服务在同一个 `linkharbor` Docker Compose 项目内通讯。
 
 下载的原文件位于 `/downloads/文档` 或 `/downloads/视频`。文档与视频直链只接受公开 HTTP/HTTPS 地址，重定向也执行检查。原文件下载默认上限 4 GiB，由 `NASFLOW_DIRECT_MAX_BYTES` 配置。平台视频沿用现有下载器，进度和失败详情在下载中心查看。
 
@@ -49,7 +47,20 @@ uvicorn server.main:app --reload --port 8888
 
 ## Docker
 
-编辑 `compose.yaml` 中的 NAS 下载目录后执行。镜像同时支持 `amd64` 和 `arm64`：
+在 `compose.yaml` 旁创建 `.env`，写入 `L2O_API_TOKEN` 和 `NASFLOW_LINK2OBSIDIAN_TOKEN`，分别使用至少 32 字符的随机值。对同一安装保留这两个值，Compose 会传入对应服务。下载集成令牌只允许向 `/api/integrations/link2obsidian/tasks` 提交下载；控制台使用管理员登录。
+
+按实际情况设置以下变量，再启动 `linkharbor`。镜像支持 `amd64` 和 `arm64`。
+
+| `.env` 配置 | 用途 | 默认值 |
+| --- | --- | --- |
+| `LINKHARBOR_DOWNLOADS_DIR` | 视频与文档目录 | `/volume2/盘2/media/nas-dl` |
+| `LINKHARBOR_VAULT_DIR` | Obsidian 仓库目录 | `/volume2/盘2/ObsidianSync` |
+| `LINKHARBOR_DOWNLOAD_DATA_DIR` | 下载记录和账号数据 | `./data/downloads` |
+| `LINKHARBOR_NOTES_DATA_DIR` | 文章采集记录 | `./data/notes` |
+| `LINKHARBOR_NOTES_TMP_DIR` | 文章采集临时目录 | `./data/notes-tmp` |
+| `LINKHARBOR_WEB_PORT` | 控制台端口 | `32180` |
+| `LINKHARBOR_API_PORT` | 下载 API 端口 | `18888` |
+| `L2O_PROXY_SERVER` | 笔记抓取使用的代理 | 空 |
 
 ```bash
 docker compose pull
@@ -61,20 +72,11 @@ docker compose up -d
 - `ghcr.io/xhui999w/nas-dl-web:latest`
 - `ghcr.io/xhui999w/nas-dl-api:latest`
 
-控制台：`http://NAS地址:3000`
+控制台地址为 `http://NAS地址:32180`，下载 API 健康检查地址为 `http://NAS地址:18888/api/health`。笔记服务在项目网络内访问。
 
-API 健康检查：`http://NAS地址:8888/api/health`
+### 从旧部署迁移
 
-如果宿主机的 `8888` 已被占用，可同时修改 API 端口映射与 Web 环境变量。例如：
-
-```yaml
-web:
-  environment:
-    NASFLOW_API_PORT: 18888
-api:
-  ports:
-    - "18888:8888"
-```
+先备份原 Compose 文件、环境配置和数据目录。将上表的目录变量改为两个旧项目正在使用的绝对路径，确认笔记数据目录可由笔记容器写入。停止旧项目后再启动 `linkharbor`，避免多个服务同时写入同一数据库。核对下载和笔记历史后即可移除旧项目记录，保留原数据目录。
 
 ## 路线图
 
@@ -89,4 +91,4 @@ api:
 
 网站兼容性并不等同于绕过登录、会员、地区或 DRM 限制。当前实测矩阵、状态定义和可重复执行方法见 [网站兼容性报告](./docs/SITE_COMPATIBILITY.md)，机器可读结果位于 `tests/site_compatibility/results.json`。
 
-NASFlow 自身代码使用 MIT License 发布。
+拾链自身代码使用 MIT License 发布。

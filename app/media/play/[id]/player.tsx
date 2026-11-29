@@ -207,7 +207,7 @@ export default function MediaPlayer({ id, shareToken }: { id?: string; shareToke
   return (
     <main className="media-page">
       <header className="media-page-header">
-        {shareToken ? <span className="media-brand">NAS<span>Flow</span></span> : <Link className="media-brand" href="/#library" prefetch={false}>NAS<span>Flow</span></Link>}
+        {shareToken ? <span className="media-brand">拾<span>链</span></span> : <Link className="media-brand" href="/#library" prefetch={false}>拾<span>链</span></Link>}
         {!shareToken && <Link className="media-back" href="/#library" prefetch={false}>← 返回媒体库</Link>}
       </header>
       <section className="media-panel">
