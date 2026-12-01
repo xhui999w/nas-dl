@@ -1480,7 +1480,10 @@ def accept_capture(payload: CaptureTask) -> dict[str, str]:
         # Keep only the video identifier. Playlist, redirect and tracking
         # parameters belong to the original share, not the download job.
         query = urlencode({"v": parse_qs(parsed.query)["v"][0]}) if parsed.path == "/watch" else ""
-        url = urlunsplit(("https", parsed.hostname, parsed.path, query, ""))
+        host = parsed.hostname
+        if host == "toutiao.com":
+            host = "www.toutiao.com"
+        url = urlunsplit(("https", host, parsed.path, query, ""))
     task = enqueue_task(CreateTask(url=url, folder="文档" if payload.kind == "document" else "视频"),
                         "yt-dlp" if payload.kind == "video" else payload.kind)
     return {"id": task.id, "status": "queued"}

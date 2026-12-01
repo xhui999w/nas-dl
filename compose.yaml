@@ -37,7 +37,7 @@ services:
       - ${LINKHARBOR_VAULT_DIR:-/volume2/盘2/ObsidianSync}:/obsidian
 
   notes:
-    image: ghcr.io/xhui999w/link2obsidian:sha-2074a9f
+    image: ghcr.io/xhui999w/link2obsidian:sha-303c311
     restart: unless-stopped
     shm_size: 256m
     environment:

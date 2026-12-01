@@ -21,7 +21,8 @@ def supported_video_page(value: str) -> bool:
         "vm.tiktok.com": r"/[0-9A-Za-z]+/?",
         "vt.tiktok.com": r"/[0-9A-Za-z]+/?",
         "instagram.com": r"/(?:reels?|tv)/[\w-]+/?",
-        "x.com": r"/\w+/status/\d+/?",
-        "twitter.com": r"/\w+/status/\d+/?",
+        "x.com": r"/(?:\w+/status|i/web/status)/\d+/?",
+        "twitter.com": r"/(?:\w+/status|i/web/status)/\d+/?",
+        "toutiao.com": r"/video/\d+/?",
     }
     return host in patterns and bool(re.fullmatch(patterns[host], path, re.ASCII))
