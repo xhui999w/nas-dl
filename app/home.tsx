@@ -7,6 +7,7 @@ import "./auth-ui.css";
 import { CollectionGroups, collectionMatches, type Collection } from "./collections";
 import { writeDeviceFile, type SaveFileHandle, type SaveProgress } from "./device-save";
 import { TaskDate } from "./task-date";
+import { ObsidianNotes, submitCapture, type CaptureMode, type DuplicatePolicy } from "./obsidian-notes";
 
 type Task = {
   id: number | string;
@@ -213,12 +214,15 @@ function isYoutubePlaylist(value: string) {
     && /^[A-Za-z0-9_-]{6,128}$/.test(parsed.searchParams.get("list") || "");
 }
 
-export default function Home({ username }: { username: string }) {
+export default function Home({ username, unifiedCapture = false }: { username: string; unifiedCapture?: boolean }) {
   const [url, setUrl] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [focusCollection, setFocusCollection] = useState<{ id: string; request: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [captureMode, setCaptureMode] = useState<CaptureMode | "legacy">(unifiedCapture ? "auto" : "legacy");
+  const [duplicatePolicy, setDuplicatePolicy] = useState<DuplicatePolicy>("skip");
+  const [downloadSubmitted, setDownloadSubmitted] = useState(false);
   const [quality, setQuality] = useState("自动选择最佳画质");
   const [notice, setNotice] = useState("");
   const [deviceSave, setDeviceSave] = useState<SaveProgress & { title: string; url: string; phase: "browser" | "choosing" | "saving" | "saved" | "error" | "cancelled"; message: string; folderTask?: Task } | null>(null);
@@ -343,6 +347,7 @@ export default function Home({ username }: { username: string }) {
 
   useEffect(() => {
     const views = new Set(["overview", "library", "subscriptions", "cookies", "notifications", "settings"]);
+    if (unifiedCapture) views.add("notes");
     const openHashView = () => {
       const requested = window.location.hash.slice(1);
       setActiveNav(requested === "tasks" ? "overview" : views.has(requested) ? requested : "overview");
@@ -350,7 +355,7 @@ export default function Home({ username }: { username: string }) {
     openHashView();
     window.addEventListener("hashchange", openHashView);
     return () => window.removeEventListener("hashchange", openHashView);
-  }, []);
+  }, [unifiedCapture]);
 
   useEffect(() => {
     let disposed = false;
@@ -420,12 +425,31 @@ export default function Home({ username }: { username: string }) {
     if (submitting) return;
     const pasted = url.trim();
     if (!pasted) {
-      setNotice("先粘贴一个视频、图集或作品集链接");
+      setNotice("请先粘贴一个链接");
       return;
     }
     const value = extractPastedUrl(pasted);
     if (!value) {
       setNotice("这个链接看起来不完整，请检查后重试");
+      return;
+    }
+    setDownloadSubmitted(false);
+    if (captureMode !== "legacy" && !(captureMode === "auto" && isYoutubePlaylist(value))) {
+      if (captureMode !== "download" && duplicatePolicy === "overwrite" && !window.confirm("如果笔记已存在，将覆盖原文件。继续提交？")) return;
+      setSubmitting(true);
+      try {
+        const result = await submitCapture(value, captureMode, duplicatePolicy);
+        setUrl("");
+        if (result.destination === "note") {
+          setNotice("笔记任务已加入队列");
+          navigateTo("notes");
+        } else {
+          setTaskFilter("active");
+          setDownloadSubmitted(true);
+          setNotice(`${result.kind === "document" ? "文档" : "视频"}任务已加入下载队列。`);
+        }
+      } catch (cause) { setNotice(cause instanceof Error ? cause.message : "提交失败，请稍后再试"); }
+      finally { setSubmitting(false); }
       return;
     }
     if (!connected) {
@@ -467,7 +491,7 @@ export default function Home({ username }: { username: string }) {
     };
     setTasks((current) => [...current, optimisticTask]);
     setUrl("");
-    setNotice("正在提交任务，NASFlow 会自动识别内容类型");
+    setNotice("正在提交任务，拾链 会自动识别内容类型");
     const apiBase = await getSelectedApiBase();
     try {
       const response = await fetch(`${apiBase}/api/tasks`, {
@@ -681,7 +705,7 @@ export default function Home({ username }: { username: string }) {
       });
       if (!response.ok) throw new Error("save failed");
       cookieEditingRef.current = false;
-      setNotice("Cookie 已保存在 NASFlow 本地数据目录，下载时会按域名自动使用");
+      setNotice("Cookie 已保存在 拾链 本地数据目录，下载时会按域名自动使用");
       setCookieOpen(false);
     } catch {
       setNotice("Cookie 保存失败，请检查域名格式和下载服务");
@@ -826,10 +850,11 @@ export default function Home({ username }: { username: string }) {
     <main>
       {menuOpen && <button className="menu-backdrop" aria-label="关闭导航" onClick={() => setMenuOpen(false)} />}
       <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
-        <div className="brand"><img className="brand-mark" src="/nasflow-icon.png" alt="" /><span>NAS<span>Flow</span></span></div>
+        <div className="brand"><img className="brand-mark" src="/nasflow-icon.png" alt="" /><span>拾<span>链</span></span></div>
         <nav aria-label="主要导航">
-          <button className={activeNav === "overview" ? "active" : ""} onClick={() => navigateTo("overview")}><span>↓</span>首页（下载中心） <b>{active}</b></button>
-          <button className={activeNav === "library" ? "active" : ""} onClick={() => navigateTo("library")}><span>▦</span>媒体库</button>
+          <button className={activeNav === "overview" ? "active" : ""} onClick={() => navigateTo("overview")}><span>↓</span>{unifiedCapture ? "统一采集" : "首页（下载中心）"} <b>{active}</b></button>
+          {unifiedCapture && <button className={activeNav === "notes" ? "active" : ""} onClick={() => navigateTo("notes")}><span>◇</span>Obsidian 笔记</button>}
+          <button className={activeNav === "library" ? "active" : ""} onClick={() => navigateTo("library")}><span>▦</span>{unifiedCapture ? "下载记录" : "媒体库"}</button>
           <button className={activeNav === "subscriptions" ? "active" : ""} onClick={() => navigateTo("subscriptions")}><span>◎</span>订阅中心</button>
           <p>管理</p>
           <button className={activeNav === "cookies" ? "active" : ""} onClick={() => navigateTo("cookies")}><span>◇</span>账号与 Cookies</button>
@@ -848,7 +873,7 @@ export default function Home({ username }: { username: string }) {
       <section className="workspace" id="overview">
         <header>
           <button className="mobile-menu" aria-label="打开导航" onClick={() => setMenuOpen(true)}>☰</button>
-          <div><h1>{{ overview: "下载中心", library: "媒体库", subscriptions: "订阅中心", cookies: "账号与 Cookies", notifications: "通知推送", settings: "系统设置" }[activeNav] || "NASFlow"}</h1><p>{{ overview: "添加链接、查看进度并管理最近下载。", library: "管理已经完成、失败或取消的任务记录。", subscriptions: "统一管理平台、订阅源和同步状态。", cookies: "按网站独立管理登录凭据。", notifications: "集中配置任务和订阅消息提醒。", settings: "调整下载服务与系统偏好。" }[activeNav]}</p></div>
+          <div><h1>{{ overview: unifiedCapture ? "统一采集" : "下载中心", notes: "Obsidian 笔记", library: unifiedCapture ? "下载记录" : "媒体库", subscriptions: "订阅中心", cookies: "账号与 Cookies", notifications: "通知推送", settings: "系统设置" }[activeNav] || "拾链"}</h1><p>{{ overview: "添加链接、查看进度并管理最近下载。", notes: "查看按平台和收藏时间保存的笔记。", library: "管理已经完成、失败或取消的任务记录。", subscriptions: "统一管理平台、订阅源和同步状态。", cookies: "按网站独立管理登录凭据。", notifications: "集中配置任务和订阅消息提醒。", settings: "调整下载服务与系统偏好。" }[activeNav]}</p></div>
           <div className="header-actions"><button aria-label="查看通知">♢<i /></button><span className="avatar">{username.slice(0, 1).toUpperCase()}</span><LogoutButton /></div>
         </header>
 
@@ -864,22 +889,27 @@ export default function Home({ username }: { username: string }) {
         </aside>}
 
         {activeNav === "overview" && <><section className="capture-card">
-          <div className="capture-copy"><span className="spark">✦</span><div><h2>把喜欢的内容，带回家。</h2><p>粘贴视频、图集或作品集链接；完成后可在媒体库保存到电脑或手机。</p></div></div>
+          <div className="capture-copy"><span className="spark">✦</span><div><h2>{unifiedCapture ? "保存文章、视频和文档" : "把喜欢的内容，带回家。"}</h2><p>{unifiedCapture ? "网页保存到 Obsidian，视频和文档加入下载队列。" : "粘贴视频、图集或作品集链接；完成后可在媒体库保存到电脑或手机。"}</p></div></div>
           <form onSubmit={createTask}>
-            <label><span>↗</span><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="粘贴视频链接或分享文案…" aria-label="媒体链接" /></label>
-            <button type="submit" disabled={submitting}>{submitting ? "正在读取…" : "开始下载"} <span>→</span></button>
+            <label><span>↗</span><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={unifiedCapture ? "粘贴链接或分享文案…" : "粘贴视频链接或分享文案…"} aria-label={unifiedCapture ? "采集链接" : "媒体链接"} /></label>
+            <button type="submit" disabled={submitting}>{submitting ? "正在提交…" : unifiedCapture ? "提交链接" : "开始下载"} <span>→</span></button>
           </form>
           <div className="capture-options">
-            <div className="capture-option-row supported-row">
+            {!unifiedCapture && <div className="capture-option-row supported-row">
               <div className="supported"><span className="mini yt">▶</span><span className="mini bilibili">B</span><span className="mini insta">◎</span><span className="mini x">𝕏</span><span className="mini note">R</span><span>支持 1000+ 网站</span></div>
-            </div>
-            <div className="capture-option-row preference-row">
+            </div>}
+            {unifiedCapture && <div className="capture-option-row unified-options"><label className="capture-select">保存方式 <select value={captureMode} onChange={event => setCaptureMode(event.target.value as typeof captureMode)}>
+              <option value="auto">自动识别</option><option value="note">存为笔记</option><option value="download">下载原文件</option><option value="legacy">高级下载</option>
+            </select></label>{captureMode !== "legacy" && captureMode !== "download" && <label className="capture-select">重复笔记 <select value={duplicatePolicy} onChange={event => setDuplicatePolicy(event.target.value as DuplicatePolicy)}>
+              <option value="skip">跳过</option><option value="overwrite">覆盖</option><option value="suffix">另存新版</option>
+            </select></label>}</div>}
+            {captureMode === "legacy" && <div className="capture-option-row preference-row">
               <label className="capture-select">NAS 目录 <select aria-label="保存目录"><option>{saveToObsidian ? "/downloads/Obsidian视频" : "/downloads/自动分类"}</option><option>/downloads/视频</option><option>/downloads/图片</option></select></label>
               <label className="capture-select">画质 <select value={quality} onChange={(e) => setQuality(e.target.value)} aria-label="下载画质"><option>自动选择最佳画质</option><option>最高 4K</option><option>最高 1080P</option><option>仅音频</option></select></label>
               <label className="obsidian-option" title="视频仍保存在媒体目录，只在 Obsidian 创建索引笔记"><span className="obsidian-logo">O</span><span><b>同时收藏到 Obsidian</b><small>创建视频笔记，视频仍单独保存</small></span><input type="checkbox" checked={saveToObsidian} onChange={(event) => setSaveToObsidian(event.target.checked)} aria-label="同时收藏到 Obsidian" /></label>
-            </div>
+            </div>}
           </div>
-          {notice && <p className="notice" role="status">{notice}</p>}
+          {notice && <p className="notice" role="status">{notice}{downloadSubmitted && <button type="button" className="capture-result-link" onClick={() => navigateTo("library")}>查看下载记录</button>}</p>}
         </section>
 
         <section className="panel task-panel download-center-tasks" id="tasks">
@@ -904,11 +934,12 @@ export default function Home({ username }: { username: string }) {
 
         </>}
 
+        {unifiedCapture && activeNav === "notes" && <ObsidianNotes />}
         {activeNav === "library" && <section className="content-grid single-view">
 
           <div className="panel recent-panel" id="library">
             <div className="panel-title library-panel-title">
-              <div><h3>历史记录</h3><span>{filteredHistoryTasks.length} 个视频 · {collections.filter((group) => collectionMatches(group, "library", historyFilter)).length} 个合集</span></div>
+              <div><h3>历史记录</h3><span>{filteredHistoryTasks.length} 个下载 · {collections.filter((group) => collectionMatches(group, "library", historyFilter)).length} 个合集</span></div>
               <div className="library-filter-tabs" role="tablist" aria-label="历史记录筛选">
                 {([['all', '全部', historyTasks.length], ['completed', '已完成', historyTasks.filter((task) => task.status === '已完成').length], ['failed', '失败', historyTasks.filter((task) => task.status === '失败').length], ['cancelled', '已取消', historyTasks.filter((task) => task.status === '已取消').length]] as const).map(([value, label, count]) => <button key={value} type="button" role="tab" aria-selected={historyFilter === value} className={historyFilter === value ? "active" : ""} onClick={() => setHistoryFilter(value)}>{label}<span>{count + collections.filter((group) => collectionMatches(group, "library", value)).length}</span></button>)}
               </div>
@@ -1000,7 +1031,7 @@ export default function Home({ username }: { username: string }) {
               <div className="subscription-heading">
                 <div><span>本地凭据</span><h2 id="cookie-title">账号与 Cookies</h2><p>每个网站单独一行，下载时按链接域名自动匹配。</p></div>
               </div>
-              <div className="cookie-security">Cookie 等同于登录凭据，只保存在 NASFlow 的本地数据目录。不要从陌生设备访问或截图分享。</div>
+              <div className="cookie-security">Cookie 等同于登录凭据，只保存在 拾链 的本地数据目录。不要从陌生设备访问或截图分享。</div>
               <div className="cookie-import-card">
                 <div><strong>通过浏览器插件获取</strong><p>推荐使用 Get cookies.txt LOCALLY 等本地导出插件，在已登录的网站导出 Netscape cookies.txt 后直接导入。</p></div>
                 <label>导入 cookies.txt<input type="file" accept=".txt,text/plain" onChange={importCookieFile} /></label>
@@ -1028,7 +1059,7 @@ export default function Home({ username }: { username: string }) {
         {activeNav === "notifications" && <section className="standalone-view simple-page"><h2>通知推送</h2><p>下载完成、失败以及订阅发现新内容时，都可以在这里统一配置提醒。</p><div className="simple-card"><strong>推送渠道</strong><span>该功能正在接入，后续可独立启用，不会挤在下载页面中。</span></div></section>}
         {activeNav === "settings" && <section className="standalone-view simple-page"><h2>系统设置</h2><p>下载任务先保存在 NAS；完成后可在媒体库将文件保存到这台电脑或手机。</p><div className="device-settings"><label><span>连接方式</span><input value="自动安全连接" readOnly /></label><div className="device-settings-footer"><span><i className={connected ? "online" : ""} />保存位置：NAS · {connected ? "服务正常" : "无法连接"}</span></div></div><AccountSecurity username={username} /></section>}
 
-        <footer><p><i /> NASFlow 服务运行中 · 已连续运行 12 天 8 小时</p><div><span>yt-dlp <b>最新版</b></span><span>gallery-dl <b>最新版</b></span><a href="#help">需要帮助？</a></div></footer>
+        <footer><p><i /> 拾链 服务运行中 · 已连续运行 12 天 8 小时</p><div><span>yt-dlp <b>最新版</b></span><span>gallery-dl <b>最新版</b></span><a href="#help">需要帮助？</a></div></footer>
       </section>
       {shareTask && <div className="subscription-modal share-modal">
         <button className="subscription-backdrop" onClick={() => setShareTask(null)} aria-label="关闭分享管理" />

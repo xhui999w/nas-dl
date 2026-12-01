@@ -99,8 +99,8 @@ jobs:
             type=ref,event=tag
             type=sha,prefix=sha-
           labels: |
-            org.opencontainers.image.title=NASFlow ${{ matrix.name }}
-            org.opencontainers.image.description=NASFlow media downloader ${{ matrix.name }} service
+            org.opencontainers.image.title=LinkHarbor ${{ matrix.name }}
+            org.opencontainers.image.description=LinkHarbor capture and download ${{ matrix.name }} service
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       - name: Build and push

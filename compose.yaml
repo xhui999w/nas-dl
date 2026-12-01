@@ -1,31 +1,63 @@
+name: linkharbor
+
 services:
   web:
     image: ghcr.io/xhui999w/nas-dl-web:latest
-    container_name: nasflow-web
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${LINKHARBOR_WEB_PORT:-32180}:3000"
     environment:
-      - NASFLOW_API_PORT=18888
-      - NASFLOW_INTERNAL_API_URL=http://api:8888
+      NASFLOW_API_PORT: ${LINKHARBOR_API_PORT:-18888}
+      NASFLOW_INTERNAL_API_URL: http://api:8888
+      NASFLOW_LINK2OBSIDIAN_URL: http://notes:8080
+      NASFLOW_LINK2OBSIDIAN_API_TOKEN: ${L2O_API_TOKEN:?Set L2O_API_TOKEN in .env}
     depends_on:
       api:
+        condition: service_healthy
+      notes:
         condition: service_healthy
 
   api:
     image: ghcr.io/xhui999w/nas-dl-api:latest
-    container_name: nasflow-api
     restart: unless-stopped
     ports:
-      - "18888:8888"
+      - "${LINKHARBOR_API_PORT:-18888}:8888"
     environment:
       - TZ=Asia/Shanghai
       - NASFLOW_CORS=*
       - NASFLOW_CONCURRENCY=2
+      - NASFLOW_LINK2OBSIDIAN_TOKEN=${NASFLOW_LINK2OBSIDIAN_TOKEN:?Set NASFLOW_LINK2OBSIDIAN_TOKEN in .env}
+      - NASFLOW_DIRECT_MAX_BYTES=${NASFLOW_DIRECT_MAX_BYTES:-4294967296}
       - NASFLOW_OBSIDIAN_VAULT=/obsidian
       - NASFLOW_OBSIDIAN_NOTES_DIR=视频收藏
-      - NASFLOW_PUBLIC_DOWNLOADS=/volume2/盘2/media/nas-dl
+      - NASFLOW_PUBLIC_DOWNLOADS=${LINKHARBOR_DOWNLOADS_DIR:-/volume2/盘2/media/nas-dl}
     volumes:
-      - ./data:/data
-      - /volume2/盘2/media/nas-dl:/downloads
-      - /volume2/盘2/ObsidianSync:/obsidian
+      - ${LINKHARBOR_DOWNLOAD_DATA_DIR:-./data/downloads}:/data
+      - ${LINKHARBOR_DOWNLOADS_DIR:-/volume2/盘2/media/nas-dl}:/downloads
+      - ${LINKHARBOR_VAULT_DIR:-/volume2/盘2/ObsidianSync}:/obsidian
+
+  notes:
+    image: ghcr.io/xhui999w/link2obsidian:sha-c1924cd
+    restart: unless-stopped
+    shm_size: 256m
+    environment:
+      L2O_API_TOKEN: ${L2O_API_TOKEN:?Set L2O_API_TOKEN in .env}
+      L2O_NAS_DL_URL: http://api:8888
+      L2O_NAS_DL_TOKEN: ${NASFLOW_LINK2OBSIDIAN_TOKEN:?Set NASFLOW_LINK2OBSIDIAN_TOKEN in .env}
+      L2O_VAULT_PATH: /vault
+      L2O_DATA_PATH: /app/data
+      L2O_TMP_PATH: /app/tmp
+      L2O_TIMEZONE: Asia/Shanghai
+      L2O_PROXY_SERVER: ${L2O_PROXY_SERVER:-}
+    volumes:
+      - ${LINKHARBOR_VAULT_DIR:-/volume2/盘2/ObsidianSync}:/vault
+      - ${LINKHARBOR_NOTES_DATA_DIR:-./data/notes}:/app/data
+      - ${LINKHARBOR_NOTES_TMP_DIR:-./data/notes-tmp}:/app/tmp
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true

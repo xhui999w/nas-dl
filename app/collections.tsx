@@ -63,7 +63,7 @@ function CollectionGroup({ group, mode, filter, focus, onUpdate, onShare, onSave
         if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "读取合集明细失败");
         if (!controller.signal.aborted) setData({ ...payload, key: queryKey });
       } catch (cause) {
-        if (!controller.signal.aborted) setMessage(cause instanceof Error ? cause.message : "无法连接 NASFlow");
+        if (!controller.signal.aborted) setMessage(cause instanceof Error ? cause.message : "无法连接 拾链");
       }
     }
     void refresh();

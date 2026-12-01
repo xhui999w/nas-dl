@@ -10,6 +10,15 @@ os.environ["NASFLOW_DATA"] = str(Path(_TEMP.name) / "data")
 os.environ["NASFLOW_DOWNLOADS"] = str(Path(_TEMP.name) / "downloads")
 
 from server.main import Task, Setting, build_command, choose_engine, parse_progress, cookie_file_for_url  # noqa: E402
+from server.capture import supported_video_page
+
+
+class CaptureSiteTests(unittest.TestCase):
+    def test_supports_only_canonical_public_social_video_pages(self):
+        self.assertTrue(supported_video_page("https://www.toutiao.com/video/7505382061495176511/"))
+        self.assertTrue(supported_video_page("https://x.com/i/web/status/719944021058060289"))
+        self.assertFalse(supported_video_page("https://www.toutiao.com/article/7505382061495176511/"))
+        self.assertFalse(supported_video_page("https://www.toutiao.com.example.com/video/123/"))
 
 
 class DownloadCommandTests(unittest.TestCase):

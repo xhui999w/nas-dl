@@ -84,6 +84,19 @@ header p { margin: 0; color: var(--muted); font-size: 12px; }
 .capture-options select { max-width: 160px; border: 0; outline: 0; background: transparent; color: white; font-size: 10px; }
 .capture-options option { color: var(--ink); }
 .notice { position: relative; z-index: 1; margin: 13px 0 0; padding-top: 12px; border-top: 1px solid #ffffff24; color: #fff; font-size: 11px; }
+.unified-options { margin-top: 0; flex-wrap: wrap; }
+.capture-result-link { margin-left: 8px; background: transparent; color: inherit; border: 0; padding: 0; text-decoration: underline; }
+.obsidian-panel { width: 100%; }
+.note-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 15px 0; border-top: 1px solid #ebeaf0; }
+.note-row :is(h4, p) { margin: 0 0 4px; overflow-wrap: anywhere; }
+.note-row :is(p, code) { font-size: 12px; }
+.note-row code { overflow-wrap: anywhere; }
+.note-error { color: #ae3939; }
+.note-actions, .note-pagination { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.note-pagination { justify-content: center; padding-top: 12px; }
+.obsidian-panel button { padding: 5px 9px; border: 1px solid #e5e2ed; background: #fff; border-radius: 6px; }
+.notes-notice { margin: 12px 0; font-size: 13px; }
+@media (max-width: 600px) { .note-row { grid-template-columns: minmax(0, 1fr); } }
 
 .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin: 18px 0; }
 .stats article { display: flex; justify-content: space-between; align-items: center; min-height: 104px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: 0 8px 24px rgba(38, 36, 58, .035); }

@@ -38,7 +38,7 @@ def main() -> None:
     counts = Counter(platform_statuses.values())
     versions = results[0]["downloader_versions"] if results else {}
     lines = [
-        "# NASFlow 网站兼容性报告",
+        "# 拾链 网站兼容性报告",
         "",
         "> 本报告由 `tests/site_compatibility/run.py` 在无账号、无 Cookie、无 DRM 绕过的环境中实际执行生成。",
         "> `download=✅` 表示使用 yt-dlp `--test` 实际请求了 10 KiB 媒体数据；仅元数据通过不等同于完整下载验证。",
@@ -120,7 +120,7 @@ def main() -> None:
         "- 列表：普通任务固定 `--no-playlist`；订阅任务使用 archive + lazy playlist；目录浏览最多读取 100 项。",
         "- Cookie：Web 按域名单独保存，后端转换为权限受限的 Netscape 文件并按子域匹配；测试不使用真实 Cookie。",
         "- 代理：环境代理继续有效；系统设置中的代理现在会传给 yt-dlp、gallery-dl 和订阅目录读取。",
-        "- Referer/User-Agent：交由各下载器 extractor 自动生成，NASFlow 没有写死站点头。",
+        "- Referer/User-Agent：交由各下载器 extractor 自动生成，拾链 没有写死站点头。",
         "- 文件：`下载目录/分类/uploader/title [id].ext`；Windows/Linux 子进程统一 UTF-8。",
         "- 错误：后端现已输出稳定 `error_type`，区分 Cookie、登录、DRM、地区、风控、网络、失效、未支持、解析、FFmpeg 和下载器异常。",
         "",
