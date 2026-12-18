@@ -67,10 +67,16 @@ jobs:
         include:
           - name: api
             image: nas-dl-api
+            context: .
             dockerfile: Dockerfile
           - name: web
             image: nas-dl-web
+            context: .
             dockerfile: Dockerfile.web
+          - name: notes
+            image: linkharbor-notes
+            context: ./notes
+            dockerfile: notes/Dockerfile
 
     steps:
       - name: Check out source
@@ -107,7 +113,7 @@ jobs:
         if: github.event_name != 'schedule' || matrix.name == 'api'
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true

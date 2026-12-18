@@ -71,10 +71,11 @@ docker compose pull
 docker compose up -d
 ```
 
-镜像：
+镜像（同一仓库统一构建发布）：
 
 - `ghcr.io/xhui999w/nas-dl-web:latest`
 - `ghcr.io/xhui999w/nas-dl-api:latest`
+- `ghcr.io/xhui999w/linkharbor-notes:latest`
 
 控制台地址为 `http://NAS地址:32180`，下载 API 健康检查地址为 `http://NAS地址:18888/api/health`。笔记服务在项目网络内访问。
 
