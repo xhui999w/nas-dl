@@ -200,13 +200,21 @@ class MediaTests(unittest.TestCase):
 
     def test_cross_origin_mutation_is_blocked_and_https_cookies_are_secure(self):
         self.assertEqual(self.client.post(f"/api/tasks/{self.id}/cancel", headers={"Origin": "https://untrusted.example"}).status_code, 403)
-        response = self.client.post("/api/auth/login", json={"username": "test-admin", "password": "test-admin-password"},
-                                    headers={"Origin": "https://nas.example", "X-Forwarded-Host": "nas.example", "X-Forwarded-Proto": "https"})
+        login_time = 1_800_000_000
+        with patch("server.auth.time.time", return_value=login_time):
+            response = self.client.post("/api/auth/login", json={"username": "test-admin", "password": "test-admin-password"},
+                                        headers={"Origin": "https://nas.example", "X-Forwarded-Host": "nas.example", "X-Forwarded-Proto": "https"})
         self.assertEqual(response.status_code, 200)
         cookie = response.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("secure", cookie)
         self.assertIn("samesite=lax", cookie)
+        duration = 60 * 24 * 60 * 60
+        self.assertIn(f"max-age={duration}", cookie)
+        token = response.cookies[main.auth.COOKIE_NAME]
+        with Session(self.engine) as session:
+            saved = session.get(main.auth.AdminSession, main.auth.token_hash(token))
+            self.assertEqual(saved.expires_at, login_time + duration)
 
     def test_tampered_and_expired_admin_sessions_are_rejected(self):
         token = self.client.cookies.get(main.auth.COOKIE_NAME)

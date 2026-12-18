@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     return forward(`/api/tasks/${input.id}/retry`, { policy });
   }
   if (input.action === "submit" && typeof input.url === "string" && input.url.length <= 8192
-    && ["auto", "note", "download"].includes(input.mode)) {
+    && ["auto", "note", "download", "video", "document"].includes(input.mode)) {
     return forward("/api/capture", { url: input.url, mode: input.mode, policy });
   }
   return result({ message: "提交内容无效" }, 400);

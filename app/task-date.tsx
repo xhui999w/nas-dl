@@ -1,13 +1,31 @@
-const formatter = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
-  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
+"use client";
 
-export function TaskDate({ value }: { value?: string }) {
-  if (!value) return null;
-  // Existing database timestamps are UTC even when the API omits the suffix.
-  const timestamp = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`;
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return null;
-  return <time className="task-date" dateTime={date.toISOString()} title="任务提交时间（北京时间）">下载日期：{formatter.format(date).replaceAll("/", "-")}</time>;
+export function formatTaskDate(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value || "";
+  return `${pick("year")}-${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+}
+
+export function TaskDate({ value }: { value?: string | null }) {
+  const text = formatTaskDate(value);
+  if (!text) return null;
+  return (
+    <time
+      className="tabular"
+      dateTime={value || undefined}
+      style={{ display: "block", marginTop: 4, color: "var(--text-tertiary)", fontSize: 12 }}
+    >
+      {text}
+    </time>
+  );
 }

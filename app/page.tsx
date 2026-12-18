@@ -6,5 +6,5 @@ export const dynamic = "force-dynamic";
 
 export default async function Page() {
   const administrator = await requireAdministrator("/");
-  return <Home username={administrator.username} unifiedCapture={Boolean(captureConfig())} />;
+  return <Home username={administrator.username} documentCapture={Boolean(captureConfig())} />;
 }
