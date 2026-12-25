@@ -1,292 +1,595 @@
 "use client";
 
-import { ChangeEvent, FormEvent, MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { AccountSecurity, LogoutButton } from "./account-controls";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import "./auth-ui.css";
-import { CollectionGroups, collectionMatches, type Collection } from "./collections";
-import { writeDeviceFile, type SaveFileHandle, type SaveProgress } from "./device-save";
-import { TaskDate } from "./task-date";
+import { ArchiveFeed } from "./components/archive-feed";
+import { CaptureBar } from "./components/capture-bar";
+import { DeviceSaveBanner } from "./components/device-save-banner";
+import { LiveQueue } from "./components/live-queue";
+import { SettingsView } from "./components/settings-view";
+import { ShareModal } from "./components/share-modal";
+import { SubscriptionsView } from "./components/subscriptions-view";
+import { TopNav } from "./components/top-nav";
+import type {
+  ApiTask,
+  CaptureMode,
+  Collection,
+  CookieRow,
+  DeviceSaveState,
+  DuplicatePolicy,
+  MediaShare,
+  NavTab,
+  NoteTask,
+  StorageInfo,
+  Subscription,
+  SubscriptionEntry,
+  Task,
+} from "./components/types";
+import {
+  API_BASE,
+  DEMO_NOTES,
+  DEMO_SUBSCRIPTIONS,
+  DEMO_TASKS,
+  fromApiTask,
+  isYoutubePlaylist,
+  subscriptionPlatform,
+  taskFileUrl,
+} from "./components/utils";
+import { writeDeviceFile, type SaveFileHandle } from "./device-save";
+import { CaptureRequestError, fetchNoteTasks, retryNoteTask, submitCapture } from "./obsidian-notes";
+import { extractPastedUrl } from "./pasted-url";
 
-type Task = {
-  id: number | string;
-  title: string;
-  source: string;
-  status: "下载中" | "排队中" | "已完成" | "失败" | "已取消" | "文件不存在";
-  progress: number;
-  meta: string;
-  tone: string;
-  backendStatus?: string;
-  speed?: string;
-  eta?: string;
-  saveToObsidian?: boolean;
-  obsidianNotePath?: string;
-  obsidianError?: string;
-  outputPath?: string;
-  mediaAvailable?: boolean;
-  createdAt?: string;
-};
-
-type MediaShare = { id: string; max_plays: number; play_count: number; byte_limit: number; transferred_bytes: number; remaining_bytes: number; revoked: boolean; created_at: string; token?: string };
-
-const demoTasks: Task[] = [
-  { id: 101, title: "东京雨夜散步 · 4K", source: "YouTube", status: "下载中", progress: 72, meta: "18.4 MB/s · 剩余 1分12秒", tone: "violet", backendStatus: "running" },
-  { id: 102, title: "夏日岛屿摄影集", source: "Instagram", status: "下载中", progress: 38, meta: "12 / 31 张 · 原图", tone: "orange", backendStatus: "running" },
-  { id: 103, title: "年度科技纪录片", source: "哔哩哔哩", status: "排队中", progress: 0, meta: "等待空闲下载槽位", tone: "blue", backendStatus: "queued" },
-  { id: 104, title: "城市延时摄影合集", source: "YouTube", status: "已完成", progress: 100, meta: "4K · 2.8 GB", tone: "green", backendStatus: "completed" },
-  { id: 105, title: "独立音乐现场", source: "YouTube", status: "失败", progress: 46, meta: "网络连接中断，可重新尝试", tone: "red", backendStatus: "failed" },
-];
-
-function SourceMark({ tone, label }: { tone: string; label: string }) {
-  return <span className={`source-mark ${tone}`}>{label.slice(0, 1)}</span>;
-}
-
-export type ApiTask = {
-  id: string;
-  url: string;
-  title: string;
-  engine: string;
-  status: string;
-  progress: number;
-  speed?: string;
-  eta?: string;
-  error?: string;
-  error_type?: string;
-  retry_count: number;
-  save_to_obsidian?: boolean;
-  obsidian_note_path?: string;
-  obsidian_error?: string;
-  output_path?: string;
-  media_available?: boolean;
-  file_available?: boolean;
-  collection_index?: number;
-  created_at?: string;
-};
-
-type StorageInfo = {
-  path: string;
-  total: number;
-  used: number;
-  free: number;
-  percent: number;
-};
-
-type Subscription = {
-  id: string | number;
-  name: string;
-  url: string;
-  enabled: boolean;
-  interval_minutes: number;
-  quality: string;
-  folder: string;
-  last_checked_at?: string | null;
-  created_at?: string | null;
-};
-
-type SubscriptionEntry = { id: string; title: string; url: string; duration?: number | null; thumbnail?: string | null };
-
-type CookieRow = { id: number; domain: string; cookie: string };
+export type { ApiTask };
 
 type SavePickerWindow = Window & {
   showSaveFilePicker?: (options: { suggestedName: string }) => Promise<SaveFileHandle>;
 };
 
-const demoSubscriptions: Subscription[] = [
-  { id: 201, name: "科技频道每周更新", url: "https://www.youtube.com/@demo", enabled: true, interval_minutes: 360, quality: "1080p", folder: "订阅/科技" },
-  { id: 202, name: "旅行影像收藏", url: "https://www.bilibili.com/space/demo", enabled: true, interval_minutes: 720, quality: "best", folder: "订阅/旅行" },
-];
-
-const COOKIE_DOMAIN_PRESETS = [
-  { label: "YouTube", domain: "youtube.com" },
-  { label: "TikTok", domain: "tiktok.com" },
-  { label: "Instagram", domain: "instagram.com" },
-  { label: "Facebook", domain: "facebook.com" },
-  { label: "X", domain: "x.com" },
-  { label: "Vimeo", domain: "vimeo.com" },
-  { label: "Twitch", domain: "twitch.tv" },
-  { label: "Reddit", domain: "reddit.com" },
-  { label: "Dailymotion", domain: "dailymotion.com" },
-  { label: "Rumble", domain: "rumble.com" },
-] as const;
-
-function formatBytes(value: number) {
-  if (!Number.isFinite(value) || value <= 0) return "0 GB";
-  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
-  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
-  return `${(value / 1024 ** index).toFixed(index >= 4 ? 1 : 0)} ${units[index]}`;
-}
-
-function subscriptionPlatform(url: string) {
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    if (host.includes("bilibili.com") || host.includes("b23.tv")) return "bilibili";
-    if (host.includes("youtube.com") || host.includes("youtu.be")) return "youtube";
-    if (host.includes("instagram.com")) return "instagram";
-    if (host === "x.com" || host.endsWith(".x.com") || host.includes("twitter.com")) return "x";
-    return host.replace("www.", "");
-  } catch {
-    return "other";
-  }
-}
-
-const platformLabels: Record<string, string> = { bilibili: "哔哩哔哩", youtube: "YouTube", instagram: "Instagram", x: "X" };
-
-const statusLabels: Record<string, Task["status"]> = {
-  queued: "排队中",
-  running: "下载中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
+type NoticeState = {
+  text: string;
+  tone?: "default" | "success" | "error";
+  actionLabel?: string;
+  onAction?: () => void;
 };
 
-const API_BASE = "/nas-api";
+const NOTES_PAGE_SIZE = 20;
 
-const errorTypeLabels: Record<string, string> = {
-  COOKIE_REQUIRED: "需要 Cookie",
-  LOGIN_REQUIRED: "需要登录",
-  DRM: "DRM 保护",
-  REGION_LOCKED: "地区限制",
-  BLOCKED: "网站风控拦截",
-  NETWORK_ERROR: "网络连接失败",
-  VIDEO_UNAVAILABLE: "视频不存在或已失效",
-  UNSUPPORTED: "暂不支持该网站",
-  PARSE_ERROR: "解析失败",
-  FFMPEG_ERROR: "音视频处理失败",
-  DOWNLOADER_ERROR: "下载器异常",
-  UNKNOWN: "未知错误",
+const QUALITY_MAP: Record<string, string> = {
+  自动选择最佳画质: "best",
+  "最高 4K": "4k",
+  "最高 1080P": "1080p",
+  仅音频: "audio",
 };
 
-function taskTitle(item: ApiTask): string {
-  const title = item.title?.trim();
-  if (title && title !== "等待解析") return title;
-  const filename = item.output_path?.split(/[\\/]/).pop() || "";
-  const fallback = filename
-    .replace(/\.[A-Za-z0-9]+$/, "")
-    .replace(/\s*\[[^\]]+\]$/, "")
-    .trim();
-  if (fallback && !["自动分类", "Obsidian视频"].includes(fallback)) return fallback;
-  if (item.status === "failed") return "下载失败的视频";
-  if (item.status === "cancelled") return "已取消的视频";
-  if (item.status === "completed") return "已完成的视频";
-  return "正在获取视频名称";
+function resolveHashTab(raw: string, documentCapture: boolean): NavTab {
+  const hash = raw.replace(/^#/, "");
+  if (hash === "feed" || hash === "overview" || hash === "tasks") return "feed";
+  if (hash === "videos" || hash === "library") return "videos";
+  if (hash === "notes") return documentCapture ? "notes" : "feed";
+  if (hash === "subscriptions") return "subscriptions";
+  if (hash === "settings" || hash === "cookies") return "settings";
+  return "feed";
 }
 
-function fromApiTask(item: ApiTask): Task {
-  const host = new URL(item.url).hostname.replace("www.", "");
-  const missingFile = item.status === "completed" && item.file_available === false;
-  const details = (item.error_type && errorTypeLabels[item.error_type]) || item.error || [item.speed, item.eta ? `剩余 ${item.eta}` : ""].filter(Boolean).join(" · ") || item.engine;
-  return {
-    id: item.id,
-    title: taskTitle(item),
-    source: host,
-    status: missingFile ? "文件不存在" : statusLabels[item.status] || "排队中",
-    progress: item.progress,
-    meta: missingFile ? "文件已删除或移走，可重新下载" : details,
-    tone: item.status === "failed" ? "red" : item.engine === "gallery-dl" ? "orange" : "violet",
-    backendStatus: item.status,
-    speed: item.speed,
-    eta: item.eta,
-    saveToObsidian: item.save_to_obsidian,
-    obsidianNotePath: item.obsidian_note_path,
-    obsidianError: item.obsidian_error,
-    outputPath: item.output_path,
-    mediaAvailable: item.media_available,
-    createdAt: item.created_at,
-  };
-}
-
-function extractPastedUrl(input: string): string | null {
-  const candidate = input.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || input.trim();
-  const cleaned = candidate.replace(/[\u3001\u3002\uFF0C\uFF01\uFF1F\uFF1B\uFF1A,.;!?]+$/u, "");
-  try {
-    const parsed = new URL(cleaned);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
-
-function isYoutubePlaylist(value: string) {
-  const parsed = new URL(value);
-  return ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"].includes(parsed.hostname.toLowerCase())
-    && /^[A-Za-z0-9_-]{6,128}$/.test(parsed.searchParams.get("list") || "");
-}
-
-export default function Home({ username }: { username: string }) {
+export default function Home({
+  username,
+  documentCapture = false,
+}: {
+  username: string;
+  documentCapture?: boolean;
+}) {
+  const [activeTab, setActiveTab] = useState<NavTab>("feed");
   const [url, setUrl] = useState("");
+  const [captureMode, setCaptureMode] = useState<CaptureMode>(documentCapture ? "auto" : "video");
+  const [quality, setQuality] = useState("自动选择最佳画质");
+  const [saveToObsidian, setSaveToObsidian] = useState(false);
+  const [duplicatePolicy, setDuplicatePolicy] = useState<DuplicatePolicy>("skip");
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+
   const [tasks, setTasks] = useState<Task[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [focusCollection, setFocusCollection] = useState<{ id: string; request: number } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [quality, setQuality] = useState("自动选择最佳画质");
-  const [notice, setNotice] = useState("");
-  const [deviceSave, setDeviceSave] = useState<SaveProgress & { title: string; url: string; phase: "browser" | "choosing" | "saving" | "saved" | "error" | "cancelled"; message: string; folderTask?: Task } | null>(null);
-  const deviceSaveBusy = useRef(false);
-  const deviceSaveAttempt = useRef(0);
-  const deviceSaveController = useRef<AbortController | null>(null);
   const [connected, setConnected] = useState(false);
   const [storage, setStorage] = useState<StorageInfo | null>(null);
-  const [activeNav, setActiveNav] = useState("overview");
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [subscriptionOpen, setSubscriptionOpen] = useState(false);
+
+  const [notesData, setNotesData] = useState<{ tasks: NoteTask[]; total: number }>({ tasks: [], total: 0 });
+  const [notesPage, setNotesPage] = useState(0);
+  const [notesRevision, setNotesRevision] = useState(0);
+  const [notesConnected, setNotesConnected] = useState(false);
+  const [notesError, setNotesError] = useState("");
+  const [retryingNoteId, setRetryingNoteId] = useState<string | undefined>();
+
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [platformSwitches, setPlatformSwitches] = useState<Record<string, boolean>>({
+    x: true,
+    youtube: true,
+    douyin: true,
+    toutiao: true,
+    bilibili: true,
+    instagram: true,
+  });
+  const [showSubscriptionForm, setShowSubscriptionForm] = useState(false);
+  const [subscriptionName, setSubscriptionName] = useState("");
+  const [subscriptionUrl, setSubscriptionUrl] = useState("");
+  const [subscriptionLookback, setSubscriptionLookback] = useState(30);
+  const [subscriptionInterval, setSubscriptionInterval] = useState(360);
+  const [subscriptionSyncNow, setSubscriptionSyncNow] = useState(true);
+  const [browsingSubscription, setBrowsingSubscription] = useState<Subscription | null>(null);
+  const [subscriptionEntries, setSubscriptionEntries] = useState<SubscriptionEntry[]>([]);
+  const [selectedEntries, setSelectedEntries] = useState<Set<string>>(new Set());
+  const [entriesLoading, setEntriesLoading] = useState(false);
+
+  const [cookieRows, setCookieRows] = useState<CookieRow[]>([]);
+  const cookieEditingRef = useRef(false);
+
   const [shareTask, setShareTask] = useState<Task | null>(null);
   const [sharePlays, setSharePlays] = useState(1);
   const [shareItems, setShareItems] = useState<MediaShare[]>([]);
   const [newShareUrl, setNewShareUrl] = useState("");
   const [shareBusy, setShareBusy] = useState(false);
   const [shareMessage, setShareMessage] = useState("");
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-  const [subscriptionName, setSubscriptionName] = useState("");
-  const [subscriptionUrl, setSubscriptionUrl] = useState("");
-  const [cookieOpen, setCookieOpen] = useState(false);
-  const [cookieRows, setCookieRows] = useState<CookieRow[]>([]);
-  const cookieEditingRef = useRef(false);
-  const [platformSwitches, setPlatformSwitches] = useState<Record<string, boolean>>({ youtube: true, bilibili: true, instagram: true, x: true });
-  const [browsingSubscription, setBrowsingSubscription] = useState<Subscription | null>(null);
-  const [subscriptionEntries, setSubscriptionEntries] = useState<SubscriptionEntry[]>([]);
-  const [selectedEntries, setSelectedEntries] = useState<Set<string>>(new Set());
-  const [entriesLoading, setEntriesLoading] = useState(false);
-  const [showSubscriptionForm, setShowSubscriptionForm] = useState(false);
-  const [taskFilter, setTaskFilter] = useState<"active" | "running" | "queued" | "failed">("active");
-  const [historyFilter, setHistoryFilter] = useState<"all" | "completed" | "failed" | "cancelled">("all");
-  const [saveToObsidian, setSaveToObsidian] = useState(false);
-  const activeTasks = useMemo(() => tasks.filter((task) => task.status === "下载中" || task.status === "排队中"), [tasks]);
-  const historyTasks = useMemo(() => tasks.filter((task) => task.status !== "下载中" && task.status !== "排队中"), [tasks]);
-  const filteredHistoryTasks = useMemo(() => historyTasks.filter((task) => historyFilter === "all" || (historyFilter === "completed" && task.status === "已完成") || (historyFilter === "failed" && task.status === "失败") || (historyFilter === "cancelled" && task.status === "已取消")), [historyFilter, historyTasks]);
-  const active = activeTasks.length + collections.filter((group) => group.running + group.queued > 0 || group.status === "resolving").length;
-  const homeTasks = tasks.filter((task) => task.status !== "已完成" && task.status !== "文件不存在" && (taskFilter === "active" || (taskFilter === "running" && task.status === "下载中") || (taskFilter === "queued" && task.status === "排队中") || (taskFilter === "failed" && (task.status === "失败" || task.status === "已取消"))));
-  const subscriptionsAddedToday = subscriptions.filter((item) => item.created_at && new Date(item.created_at).toDateString() === new Date().toDateString()).length;
-  const pendingSubscriptions = subscriptions.filter((item) => item.enabled && !item.last_checked_at).length;
-  const latestSubscriptionSync = subscriptions.map((item) => item.last_checked_at).filter(Boolean).sort().at(-1);
 
-  function getSelectedApiBase() {
-    return Promise.resolve(API_BASE);
+  const [deviceSave, setDeviceSave] = useState<DeviceSaveState | null>(null);
+  const deviceSaveBusy = useRef(false);
+  const deviceSaveAttempt = useRef(0);
+  const deviceSaveController = useRef<AbortController | null>(null);
+
+  const activeDownloads = useMemo(
+    () => tasks.filter((task) => task.status === "下载中" || task.status === "排队中"),
+    [tasks],
+  );
+  const activeCollections = useMemo(
+    () => collections.filter((group) => group.running + group.queued > 0 || group.status === "resolving"),
+    [collections],
+  );
+  const activeNotes = useMemo(
+    () => notesData.tasks.filter((note) => note.status === "queued" || note.status === "processing"),
+    [notesData.tasks],
+  );
+  const totalActiveCount = activeDownloads.length + activeCollections.length + activeNotes.length;
+  const enabledSubscriptionCount = useMemo(
+    () => subscriptions.filter((item) => item.enabled).length,
+    [subscriptions],
+  );
+
+  function showNotice(
+    text: string,
+    tone: NoticeState["tone"] = "default",
+    actionLabel?: string,
+    onAction?: () => void,
+  ) {
+    setNotice({ text, tone, actionLabel, onAction });
+  }
+
+  function navigateTo(tab: NavTab) {
+    setActiveTab(tab);
+    if (tab === "videos" && documentCapture) {
+      setCaptureMode((cur) => (cur === "note" || cur === "document" ? "video" : cur));
+    }
+    window.history.replaceState(null, "", `#${tab}`);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   useEffect(() => {
     try {
       window.localStorage.removeItem("nasflow-nas-api");
     } catch {
-      // Private browsing can disable localStorage.
+      // ignore private browsing
     }
   }, []);
 
-  function taskFileUrl(task: Task) {
-    return `${API_BASE}/api/tasks/${encodeURIComponent(String(task.id))}/file`;
+  useEffect(() => {
+    const syncHash = () => setActiveTab(resolveHashTab(window.location.hash, documentCapture));
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, [documentCapture]);
+
+  // Poll NAS download service
+  useEffect(() => {
+    let disposed = false;
+    const demoMode = new URLSearchParams(window.location.search).get("demo") === "1";
+
+    async function syncNas() {
+      if (demoMode) {
+        if (!disposed) {
+          setTasks(DEMO_TASKS);
+          setSubscriptions(DEMO_SUBSCRIPTIONS);
+          setCookieRows([
+            { id: 301, domain: "youtube.com", cookie: "LOGIN_INFO=demo; SID=demo" },
+            { id: 302, domain: "bilibili.com", cookie: "SESSDATA=demo; bili_jct=demo" },
+          ]);
+          setStorage({
+            path: "/downloads",
+            total: 5 * 1024 ** 4,
+            used: 3.4 * 1024 ** 4,
+            free: 1.6 * 1024 ** 4,
+            percent: 68,
+          });
+          setConnected(true);
+        }
+        return;
+      }
+      try {
+        const [tasksRes, storageRes, subsRes, cookiesRes, platformsRes, collectionsRes] = await Promise.all([
+          fetch(`${API_BASE}/api/tasks`),
+          fetch(`${API_BASE}/api/storage`),
+          fetch(`${API_BASE}/api/subscriptions`),
+          fetch(`${API_BASE}/api/cookies`),
+          fetch(`${API_BASE}/api/subscription-platforms`),
+          fetch(`${API_BASE}/api/collections`),
+        ]);
+        if (tasksRes.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        if (!tasksRes.ok) throw new Error("offline");
+        const items = (await tasksRes.json()) as ApiTask[];
+        if (!disposed) {
+          setTasks(items.map(fromApiTask));
+          if (collectionsRes.ok) setCollections((await collectionsRes.json()) as Collection[]);
+          if (storageRes.ok) setStorage((await storageRes.json()) as StorageInfo);
+          if (subsRes.ok) setSubscriptions((await subsRes.json()) as Subscription[]);
+          if (cookiesRes.ok && !cookieEditingRef.current) {
+            const payload = (await cookiesRes.json()) as { rules: Array<{ domain: string; cookie: string }> };
+            setCookieRows(payload.rules.map((rule, index) => ({ id: index + 1, ...rule })));
+          }
+          if (platformsRes.ok) {
+            const payload = (await platformsRes.json()) as { enabled: Record<string, boolean> };
+            setPlatformSwitches((current) => ({ ...current, ...payload.enabled }));
+          }
+          setConnected(true);
+        }
+      } catch {
+        if (!disposed) setConnected(false);
+      }
+    }
+
+    void Promise.resolve().then(syncNas);
+    if (demoMode) {
+      return () => {
+        disposed = true;
+      };
+    }
+    const timer = window.setInterval(() => void syncNas(), 3000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  // Poll Obsidian Notes service
+  useEffect(() => {
+    if (!documentCapture) return;
+    let disposed = false;
+    const demoMode = new URLSearchParams(window.location.search).get("demo") === "1";
+
+    let timer: ReturnType<typeof setTimeout>;
+    async function syncNotes() {
+      if (demoMode) {
+        if (!disposed) {
+          setNotesData({ tasks: DEMO_NOTES, total: DEMO_NOTES.length });
+          setNotesConnected(true);
+        }
+        return;
+      }
+      try {
+        const next = await fetchNoteTasks(notesPage * NOTES_PAGE_SIZE);
+        if (!disposed) {
+          setNotesData(next);
+          setNotesConnected(true);
+          setNotesError("");
+        }
+      } catch (cause) {
+        if (!disposed) {
+          setNotesConnected(false);
+          setNotesError(cause instanceof Error ? cause.message : "无法读取 Obsidian 笔记记录");
+        }
+      } finally {
+        if (!disposed) timer = setTimeout(() => void syncNotes(), 3000);
+      }
+    }
+
+    void Promise.resolve().then(syncNotes);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [documentCapture, notesPage, notesRevision]);
+
+  // Smart Unified Capture Submission
+  async function handleCaptureSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (submitting) return;
+    const pasted = url.trim();
+    if (!pasted) {
+      showNotice("请先粘贴一个视频、文章或文档链接", "error");
+      return;
+    }
+    const value = extractPastedUrl(pasted);
+    if (!value) {
+      showNotice("这个链接格式看起来不完整，请检查后重试", "error");
+      return;
+    }
+
+    const effectiveMode: CaptureMode = documentCapture ? captureMode : "video";
+    const demoMode = new URLSearchParams(window.location.search).get("demo") === "1";
+
+    if (demoMode) {
+      setUrl("");
+      if (effectiveMode === "note") {
+        const fakeNote: NoteTask = {
+          id: `demo-note-${Date.now()}`,
+          url: value,
+          title: `演示采集：${new URL(value).hostname}`,
+          category: "演示",
+          createdAt: new Date().toISOString(),
+          status: "processing",
+        };
+        setNotesData((cur) => ({ tasks: [fakeNote, ...cur.tasks], total: cur.total + 1 }));
+        showNotice("演示模式：文章已加入 Obsidian 采集队列", "success");
+      } else {
+        const fakeTask: Task = {
+          id: `demo-${Date.now()}`,
+          url: value,
+          title: `演示任务 · ${new URL(value).hostname}`,
+          source: new URL(value).hostname.replace(/^www\./, ""),
+          platformKey: effectiveMode === "document" ? "document" : "youtube",
+          status: "排队中",
+          progress: 0,
+          meta: quality,
+          createdAt: new Date().toISOString(),
+          isDocument: effectiveMode === "document",
+          engine: effectiveMode === "document" ? "document" : "yt-dlp",
+        };
+        setTasks((cur) => [fakeTask, ...cur]);
+        showNotice("演示模式：链接已加入实时任务队列", "success");
+      }
+      return;
+    }
+
+    if ((effectiveMode === "note" || effectiveMode === "auto") && duplicatePolicy === "overwrite") {
+      if (!window.confirm("若目标 Obsidian 笔记已存在，将会覆盖原文件，确认继续？")) return;
+    }
+
+    // 1. Explicit Note or Document mode -> Link2Obsidian capture router
+    if (documentCapture && (effectiveMode === "note" || effectiveMode === "document")) {
+      setSubmitting(true);
+      showNotice(effectiveMode === "note" ? "正在提交至 Obsidian 采集队列…" : "正在提交文档下载任务…");
+      try {
+        const result = await submitCapture(value, effectiveMode, duplicatePolicy);
+        setUrl("");
+        if (result.destination === "note") {
+          setNotesPage(0);
+          setNotesRevision((r) => r + 1);
+          showNotice("文章已加入 Obsidian 采集队列，可在右侧实时查看进度", "success", "查看笔记", () =>
+            navigateTo("notes"),
+          );
+        } else {
+          showNotice("文档原文件已加入 NAS 下载队列", "success", "查看文档", () => navigateTo("notes"));
+        }
+      } catch (cause) {
+        showNotice(cause instanceof Error ? cause.message : "提交失败，请稍后重试", "error");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // 2. YouTube Playlist -> Collections API
+    if (isYoutubePlaylist(value)) {
+      if (!connected) {
+        showNotice("NAS 下载服务尚未连接，请稍后重试", "error");
+        return;
+      }
+      setSubmitting(true);
+      showNotice("正在读取合集目录，完成后可全选或勾集下载…");
+      try {
+        const response = await fetch(`${API_BASE}/api/collections`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: value, quality: QUALITY_MAP[quality], save_to_obsidian: saveToObsidian }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "合集提交失败");
+        const group = payload as Collection;
+        setCollections((current) => [group, ...current.filter((item) => item.id !== group.id)]);
+        setFocusCollection({ id: group.id, request: Date.now() });
+        setUrl("");
+        showNotice("合集目录已展开，可点击「下载全部」或手动勾选单集", "success");
+      } catch (cause) {
+        showNotice(cause instanceof Error ? cause.message : "合集提交失败，请稍后重试", "error");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // 3. Auto mode (or Video mode with default options) -> try unified CaptureRouter first
+    const shouldTryRouter =
+      documentCapture &&
+      (effectiveMode === "auto" || (effectiveMode === "video" && quality === "自动选择最佳画质" && !saveToObsidian));
+
+    if (shouldTryRouter && !(effectiveMode === "auto" && (quality !== "自动选择最佳画质" || saveToObsidian))) {
+      setSubmitting(true);
+      showNotice(effectiveMode === "auto" ? "正在智能识别链接类型…" : "正在识别视频来源…");
+      try {
+        const result = await submitCapture(value, effectiveMode, duplicatePolicy);
+        setUrl("");
+        if (result.destination === "note") {
+          setNotesPage(0);
+          setNotesRevision((r) => r + 1);
+          showNotice("已识别为文章，加入 Obsidian 笔记采集队列", "success", "查看笔记", () => navigateTo("notes"));
+        } else {
+          const kindLabel = result.kind === "document" ? "文档" : "视频";
+          showNotice(`已识别为${kindLabel}，加入 NAS 下载队列`, "success");
+        }
+        return;
+      } catch (cause) {
+        if (effectiveMode === "auto") {
+          showNotice(cause instanceof Error ? cause.message : "自动识别提交失败，请重试或手动切换模式", "error");
+          return;
+        }
+        if (!(cause instanceof CaptureRequestError) || cause.code !== "UNSUPPORTED_DOWNLOAD") {
+          showNotice(cause instanceof Error ? cause.message : "提交失败，请稍后重试", "error");
+          return;
+        }
+        // In explicit video mode, fall through to direct NAS yt-dlp / gallery-dl / douyin endpoint
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    // 4. Direct NAS Video Download API
+    if (!connected) {
+      showNotice("NAS 下载服务尚未连接，请稍后重试", "error");
+      return;
+    }
+
+    const optimisticTask: Task = {
+      id: Date.now(),
+      url: value,
+      title: "正在解析新链接…",
+      source: new URL(value).hostname.replace(/^www\./, ""),
+      platformKey: "web",
+      status: "排队中",
+      progress: 0,
+      meta: `${quality} · 等待解析`,
+      saveToObsidian,
+      isDocument: false,
+      engine: "yt-dlp",
+    };
+    setTasks((current) => [optimisticTask, ...current]);
+    setUrl("");
+    setSubmitting(true);
+    showNotice("正在提交视频下载任务…");
+
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: value,
+          kind: "auto",
+          quality: QUALITY_MAP[quality],
+          folder: saveToObsidian ? "Obsidian视频" : "自动分类",
+          save_to_obsidian: saveToObsidian,
+        }),
+      });
+      if (!response.ok) throw new Error("提交失败");
+      const created = fromApiTask((await response.json()) as ApiTask);
+      setTasks((current) => [created, ...current.filter((item) => item.id !== optimisticTask.id)]);
+      showNotice("视频已加入 NAS 下载队列", "success");
+    } catch {
+      setTasks((current) => current.filter((item) => item.id !== optimisticTask.id));
+      setUrl(value);
+      showNotice("任务提交失败，请检查网络连接后重试", "error");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
-  function beginBrowserDownload(title: string, url: string, folderTask?: Task) {
+  // Task operations
+  async function cancelTask(task: Task) {
+    if (typeof task.id !== "string" || task.id.startsWith("demo-")) {
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      return;
+    }
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks/${task.id}/cancel`, { method: "POST" });
+      if (!response.ok) throw new Error("cancel failed");
+      const updated = fromApiTask((await response.json()) as ApiTask);
+      setTasks((current) => current.map((item) => (item.id === task.id ? updated : item)));
+      showNotice("任务已取消");
+    } catch {
+      showNotice("取消失败，请检查下载服务是否在线", "error");
+    }
+  }
+
+  async function retryTask(task: Task) {
+    if (typeof task.id !== "string" || task.id.startsWith("demo-")) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks/${task.id}/retry`, { method: "POST" });
+      if (!response.ok) throw new Error("retry failed");
+      const updated = fromApiTask((await response.json()) as ApiTask);
+      setTasks((current) => current.map((item) => (item.id === task.id ? updated : item)));
+      showNotice("任务已重新加入下载队列", "success");
+    } catch {
+      showNotice("重试失败，请检查下载服务是否在线", "error");
+    }
+  }
+
+  async function deleteTask(task: Task) {
+    if (typeof task.id !== "string" || task.id.startsWith("demo-")) {
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      return;
+    }
+    if (!window.confirm(`确定删除“${task.title}”的任务记录吗？已保存在 NAS 上的文件不会被删除。`)) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks/${task.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("delete failed");
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      showNotice("任务记录已删除，NAS 原文件已保留");
+    } catch {
+      showNotice("删除失败，请刷新后重试", "error");
+    }
+  }
+
+  // Note operations
+  async function handleRetryNote(note: NoteTask) {
+    const overwrite = note.status === "success";
+    if (overwrite && !window.confirm("重新抓取并覆盖现有 Obsidian 笔记？")) return;
+    setRetryingNoteId(note.id);
+    try {
+      await retryNoteTask(note.id, overwrite ? "overwrite" : "skip");
+      setNotesPage(0);
+      setNotesRevision((r) => r + 1);
+      showNotice("笔记已重新加入采集队列", "success");
+    } catch (cause) {
+      showNotice(cause instanceof Error ? cause.message : "笔记重试失败", "error");
+    } finally {
+      setRetryingNoteId(undefined);
+    }
+  }
+
+  async function handleCopyNotePath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      showNotice(`已复制路径：${path}`, "success");
+    } catch {
+      showNotice("浏览器无法自动复制，请手动选中路径复制", "error");
+    }
+  }
+
+  // Device Save
+  function beginBrowserDownload(title: string, downloadUrl: string, folderTask?: Task) {
     deviceSaveAttempt.current += 1;
     deviceSaveController.current?.abort();
     deviceSaveBusy.current = false;
-    setDeviceSave({ title, url, phase: "browser", message: "请在浏览器的下载列表查看进度。保存位置由浏览器设置决定。", received: 0, total: null,
-      folderTask: typeof (window as SavePickerWindow).showSaveFilePicker === "function" && window.isSecureContext ? folderTask : undefined });
+    setDeviceSave({
+      title,
+      url: downloadUrl,
+      phase: "browser",
+      message: "已交给浏览器下载管理器处理，可在浏览器下载列表查看进度。",
+      received: 0,
+      total: null,
+      folderTask:
+        typeof (window as SavePickerWindow).showSaveFilePicker === "function" && window.isSecureContext
+          ? folderTask
+          : undefined,
+    });
   }
 
-  function saveTaskToDevice(_event: ReactMouseEvent<HTMLAnchorElement>, task: Task) {
-    // Keep the actual link click native: no file-picker permission or waiting
-    // promise may prevent the browser's download manager from receiving it.
+  function handleSaveTask(_event: ReactMouseEvent<HTMLAnchorElement>, task: Task) {
     beginBrowserDownload(task.title, taskFileUrl(task), task);
   }
 
@@ -295,13 +598,14 @@ export default function Home({ username }: { username: string }) {
     deviceSaveController.current?.abort();
     deviceSaveController.current = null;
     deviceSaveBusy.current = false;
-    setDeviceSave((current) => current ? { ...current, phase: "cancelled", message: "已停止保存，可重试或改用浏览器下载。" } : null);
+    setDeviceSave((current) =>
+      current ? { ...current, phase: "cancelled", message: "已停止保存，可重试或改用浏览器下载。" } : null,
+    );
   }
 
   async function saveTaskToFolder(task: Task) {
     const picker = (window as SavePickerWindow).showSaveFilePicker;
-    if (!picker) return;
-    if (deviceSaveBusy.current) return;
+    if (!picker || deviceSaveBusy.current) return;
     deviceSaveBusy.current = true;
     const attempt = ++deviceSaveAttempt.current;
     const controller = new AbortController();
@@ -310,28 +614,75 @@ export default function Home({ username }: { username: string }) {
     const suggestedName = (outputName || `${task.title}.mp4`).replace(/[<>:"/\\|?*]/g, "_");
     let fileSelected = false;
     let headerTimer: ReturnType<typeof setTimeout> | undefined;
-    setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "choosing", message: "请在浏览器窗口中选择保存位置；若没有弹出窗口，可以直接下载。", received: 0, total: null, folderTask: task });
+    setDeviceSave({
+      title: task.title,
+      url: taskFileUrl(task),
+      phase: "choosing",
+      message: "请在系统窗口中选择保存位置。",
+      received: 0,
+      total: null,
+      folderTask: task,
+    });
     try {
       const handle = await picker.call(window, { suggestedName });
       if (attempt !== deviceSaveAttempt.current) return;
       fileSelected = true;
-      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saving", message: "正在连接，请保持页面打开；传输完成前文件可能显示为 0 字节", received: 0, total: null, folderTask: task });
-      headerTimer = setTimeout(() => controller.abort(new DOMException("连接长时间没有响应", "TimeoutError")), 30_000);
+      setDeviceSave({
+        title: task.title,
+        url: taskFileUrl(task),
+        phase: "saving",
+        message: "正在连接并写入，请保持当前页面打开。",
+        received: 0,
+        total: null,
+        folderTask: task,
+      });
+      headerTimer = setTimeout(() => controller.abort(new DOMException("连接超时", "TimeoutError")), 30_000);
       const response = await fetch(taskFileUrl(task), { cache: "no-store", signal: controller.signal });
       clearTimeout(headerTimer);
-      const size = await writeDeviceFile(response, handle, (progress) => {
-        if (attempt !== deviceSaveAttempt.current) return;
-        setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saving", message: "正在保存，请保持页面打开；传输完成前文件可能显示为 0 字节", folderTask: task, ...progress });
-      }, { signal: controller.signal });
+      const size = await writeDeviceFile(
+        response,
+        handle,
+        (progress) => {
+          if (attempt !== deviceSaveAttempt.current) return;
+          setDeviceSave({
+            title: task.title,
+            url: taskFileUrl(task),
+            phase: "saving",
+            message: "正在写入本地磁盘，完成前请勿关闭页面。",
+            folderTask: task,
+            ...progress,
+          });
+        },
+        { signal: controller.signal },
+      );
       if (attempt !== deviceSaveAttempt.current) return;
-      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "saved", message: "文件已完整保存，可以打开播放或查看", received: size, total: size });
+      setDeviceSave({
+        title: task.title,
+        url: taskFileUrl(task),
+        phase: "saved",
+        message: "文件已完整保存到本地，可以直接打开播放。",
+        received: size,
+        total: size,
+      });
     } catch (error) {
       if (attempt !== deviceSaveAttempt.current) return;
-      if (!fileSelected && error instanceof DOMException && error.name === "AbortError") { setDeviceSave(null); return; }
-      const message = error instanceof Error && error.name === "TimeoutError"
-        ? "传输已停滞，连续 30 秒没有响应。请重试或改用浏览器下载；在家可使用 NAS 内网地址。"
-        : "保存未完成，请重试或改用浏览器下载。若已出现 0 字节文件，请删除后重试。";
-      setDeviceSave({ title: task.title, url: taskFileUrl(task), phase: "error", message, received: 0, total: null, folderTask: task });
+      if (!fileSelected && error instanceof DOMException && error.name === "AbortError") {
+        setDeviceSave(null);
+        return;
+      }
+      const message =
+        error instanceof Error && error.name === "TimeoutError"
+          ? "连续 30 秒无响应，请重试或改用浏览器下载。"
+          : "保存未完成，请重试或改用浏览器直接下载。";
+      setDeviceSave({
+        title: task.title,
+        url: taskFileUrl(task),
+        phase: "error",
+        message,
+        received: 0,
+        total: null,
+        folderTask: task,
+      });
     } finally {
       clearTimeout(headerTimer);
       if (attempt === deviceSaveAttempt.current) {
@@ -341,248 +692,213 @@ export default function Home({ username }: { username: string }) {
     }
   }
 
-  useEffect(() => {
-    const views = new Set(["overview", "library", "subscriptions", "cookies", "notifications", "settings"]);
-    const openHashView = () => {
-      const requested = window.location.hash.slice(1);
-      setActiveNav(requested === "tasks" ? "overview" : views.has(requested) ? requested : "overview");
-    };
-    openHashView();
-    window.addEventListener("hashchange", openHashView);
-    return () => window.removeEventListener("hashchange", openHashView);
-  }, []);
-
-  useEffect(() => {
-    let disposed = false;
-    const demoMode = new URLSearchParams(window.location.search).get("demo") === "1";
-    if (demoMode) {
-      setTasks(demoTasks);
-      setSubscriptions(demoSubscriptions);
-      setCookieRows([
-        { id: 301, domain: "youtube.com", cookie: "LOGIN_INFO=••••••; SID=••••••" },
-        { id: 302, domain: "bilibili.com", cookie: "SESSDATA=••••••; bili_jct=••••••" },
-      ]);
-      setStorage({ path: "/downloads", total: 5 * 1024 ** 4, used: 3.4 * 1024 ** 4, free: 1.6 * 1024 ** 4, percent: 68 });
-      setConnected(true);
-      return;
+  // Share Manager
+  async function openShareManager(task: Task) {
+    if (typeof task.id !== "string") return;
+    setShareTask(task);
+    setShareItems([]);
+    setNewShareUrl("");
+    setShareMessage("");
+    if (task.id.startsWith("demo-")) return;
+    try {
+      const response = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(task.id)}/shares`, { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || "读取分享链接失败");
+      setShareItems(payload as MediaShare[]);
+    } catch (cause) {
+      setShareMessage(cause instanceof Error ? cause.message : "读取分享链接失败");
     }
-    async function syncTasks() {
-      try {
-        const apiBase = await getSelectedApiBase();
-        const [tasksResponse, storageResponse, subscriptionsResponse, cookiesResponse, platformsResponse, collectionsResponse] = await Promise.all([
-          fetch(`${apiBase}/api/tasks`),
-          fetch(`${apiBase}/api/storage`),
-          fetch(`${apiBase}/api/subscriptions`),
-          fetch(`${apiBase}/api/cookies`),
-          fetch(`${apiBase}/api/subscription-platforms`),
-          fetch(`${apiBase}/api/collections`),
-        ]);
-        if (tasksResponse.status === 401) { window.location.replace("/login"); return; }
-        if (!tasksResponse.ok) throw new Error("offline");
-        const items = (await tasksResponse.json()) as ApiTask[];
-        if (!disposed) {
-          setTasks(items.map(fromApiTask));
-          if (collectionsResponse.ok) setCollections(await collectionsResponse.json() as Collection[]);
-          if (storageResponse.ok) setStorage((await storageResponse.json()) as StorageInfo);
-          if (subscriptionsResponse.ok) setSubscriptions((await subscriptionsResponse.json()) as Subscription[]);
-          if (cookiesResponse.ok && !cookieEditingRef.current) {
-            const payload = (await cookiesResponse.json()) as { rules: Array<{ domain: string; cookie: string }> };
-            setCookieRows(payload.rules.map((rule, index) => ({ id: index + 1, ...rule })));
-          }
-          if (platformsResponse.ok) {
-            const payload = await platformsResponse.json() as { enabled: Record<string, boolean> };
-            setPlatformSwitches((current) => ({ ...current, ...payload.enabled }));
-          }
-          setConnected(true);
-        }
-      } catch {
-        if (!disposed) setConnected(false);
-      }
-    }
-    void syncTasks();
-    const timer = window.setInterval(syncTasks, 3000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, []);
-
-  function navigateTo(id: string, message?: string) {
-    setActiveNav(id);
-    setMenuOpen(false);
-    window.history.replaceState(null, "", `#${id}`);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    if (message) setNotice(message);
   }
 
-  async function createTask(event: FormEvent) {
-    event.preventDefault();
-    if (submitting) return;
-    const pasted = url.trim();
-    if (!pasted) {
-      setNotice("先粘贴一个视频、图集或作品集链接");
-      return;
-    }
-    const value = extractPastedUrl(pasted);
-    if (!value) {
-      setNotice("这个链接看起来不完整，请检查后重试");
-      return;
-    }
-    if (!connected) {
-      setNotice("NAS 服务尚未连接，请稍后重试");
-      return;
-    }
-    const qualityMap: Record<string, string> = {
-      "自动选择最佳画质": "best", "最高 4K": "4k", "最高 1080P": "1080p", "仅音频": "audio",
-    };
-    if (isYoutubePlaylist(value)) {
-      setSubmitting(true);
-      setNotice("正在读取合集目录，完成后可选择全部或部分视频下载");
-      try {
-        const response = await fetch(`${API_BASE}/api/collections`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: value, quality: qualityMap[quality], save_to_obsidian: saveToObsidian }),
-        });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "合集提交失败");
-        const group = payload as Collection;
-        setCollections((current) => [group, ...current.filter((item) => item.id !== group.id)]);
-        setFocusCollection({ id: group.id, request: Date.now() });
-        setTaskFilter("active");
-        setUrl("");
-        setNotice("合集已打开，目录读取完成后点击“下载全部”或勾选需要的视频");
-      } catch (cause) { setNotice(cause instanceof Error ? cause.message : "合集提交失败，请稍后重试"); }
-      finally { setSubmitting(false); }
-      return;
-    }
-    const optimisticTask: Task = {
-      id: Date.now(),
-      title: "正在解析新链接",
-      source: new URL(value).hostname.replace("www.", ""),
-      status: "排队中",
-      progress: 0,
-      meta: `${quality} · 等待解析`,
-      tone: "green",
-      saveToObsidian,
-    };
-    setTasks((current) => [...current, optimisticTask]);
-    setUrl("");
-    setNotice("正在提交任务，NASFlow 会自动识别内容类型");
-    const apiBase = await getSelectedApiBase();
+  async function createShareLink() {
+    if (!shareTask || typeof shareTask.id !== "string") return;
+    setShareBusy(true);
+    setShareMessage("");
     try {
-      const response = await fetch(`${apiBase}/api/tasks`, {
+      const response = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(shareTask.id)}/shares`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: value, kind: "auto", quality: qualityMap[quality], folder: saveToObsidian ? "Obsidian视频" : "自动分类", save_to_obsidian: saveToObsidian }),
+        body: JSON.stringify({ plays: sharePlays }),
       });
-      if (!response.ok) throw new Error("提交失败");
-      const created = (await response.json()) as ApiTask;
-      const createdTask = fromApiTask(created);
-      setTasks((current) => [createdTask, ...current.filter((task) => task.id !== optimisticTask.id)]);
-      setNotice("任务已进入下载队列，完成后可在媒体库保存到此设备");
-    } catch {
-      setTasks((current) => current.filter((task) => task.id !== optimisticTask.id));
-      setUrl(value);
-      setNotice("任务提交失败，请检查网络后重试");
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || "创建分享链接失败");
+      setNewShareUrl(`${window.location.origin}/media/share/${encodeURIComponent(payload.token)}`);
+      setShareItems((items) => [payload as MediaShare, ...items]);
+    } catch (cause) {
+      setShareMessage(cause instanceof Error ? cause.message : "创建分享链接失败");
+    } finally {
+      setShareBusy(false);
     }
   }
 
+  async function copyShareLink() {
+    if (!newShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(newShareUrl);
+      setShareMessage("链接已复制，可以直接发送给对方。");
+    } catch {
+      setShareMessage("复制失败，请手动选中上方链接复制。");
+    }
+  }
+
+  async function revokeShare(item: MediaShare) {
+    try {
+      const response = await fetch(`${API_BASE}/api/shares/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || "撤销分享链接失败");
+      setShareItems((items) => items.map((c) => (c.id === item.id ? { ...c, revoked: true } : c)));
+    } catch (cause) {
+      setShareMessage(cause instanceof Error ? cause.message : "撤销分享链接失败");
+    }
+  }
+
+  // Subscriptions
   async function createSubscription(event: FormEvent) {
     event.preventDefault();
     const name = subscriptionName.trim();
     const targetUrl = subscriptionUrl.trim();
     if (!name || !targetUrl) {
-      setNotice("请填写订阅名称和频道、作者或收藏夹链接");
+      showNotice("请填写订阅名称和频道/收藏夹链接", "error");
       return;
     }
     try {
       new URL(targetUrl);
       const demoMode = new URLSearchParams(window.location.search).get("demo") === "1";
       if (demoMode) {
-        setSubscriptions((current) => [...current, { id: Date.now(), name, url: targetUrl, enabled: true, interval_minutes: 360, quality: "best", folder: "订阅" }]);
+        setSubscriptions((cur) => [
+          ...cur,
+          {
+            id: Date.now(),
+            name,
+            url: targetUrl,
+            enabled: true,
+            interval_minutes: subscriptionInterval,
+            lookback_days: subscriptionLookback,
+            quality: "best",
+            folder: "订阅",
+          },
+        ]);
       } else {
-        const apiBase = await getSelectedApiBase();
-        const response = await fetch(`${apiBase}/api/subscriptions`, {
+        const response = await fetch(`${API_BASE}/api/subscriptions`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, url: targetUrl, interval_minutes: 360, quality: "best", folder: "订阅" }),
+          body: JSON.stringify({
+            name,
+            url: targetUrl,
+            interval_minutes: subscriptionInterval,
+            lookback_days: subscriptionLookback,
+            quality: "best",
+            folder: "订阅",
+            sync_immediately: subscriptionSyncNow,
+          }),
         });
         if (!response.ok) throw new Error("create failed");
         const created = (await response.json()) as Subscription;
-        setSubscriptions((current) => [...current, created]);
+        setSubscriptions((cur) => [created, ...cur]);
       }
       setSubscriptionName("");
       setSubscriptionUrl("");
       setShowSubscriptionForm(false);
-      setNotice("订阅已添加，将按设定间隔检查新增内容");
+      showNotice(
+        subscriptionSyncNow ? "订阅源已添加并开始首次同步，可在动态页查看实时队列" : "订阅源已添加，将按设定周期自动检查更新",
+        "success",
+      );
     } catch {
-      setNotice("订阅添加失败，请检查链接和下载服务");
+      showNotice("订阅添加失败，请检查链接格式和下载服务", "error");
+    }
+  }
+
+  async function updateSubscription(
+    item: Subscription,
+    patch: { lookback_days?: number; interval_minutes?: number },
+  ) {
+    if (typeof item.id === "number") {
+      setSubscriptions((cur) => cur.map((e) => (e.id === item.id ? { ...e, ...patch } : e)));
+      return;
+    }
+    try {
+      const response = await fetch(`${API_BASE}/api/subscriptions/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) throw new Error("update failed");
+      const updated = (await response.json()) as Subscription;
+      setSubscriptions((cur) => cur.map((e) => (e.id === item.id ? updated : e)));
+      showNotice(`已更新「${item.name}」的同步设置`, "success");
+    } catch {
+      showNotice("更新订阅配置失败，请检查下载服务", "error");
+    }
+  }
+
+  async function deleteSubscription(item: Subscription) {
+    if (!window.confirm(`确定删除订阅源“${item.name}”吗？已下载的文件不会被删除。`)) return;
+    if (typeof item.id === "number") {
+      setSubscriptions((cur) => cur.filter((e) => e.id !== item.id));
+      return;
+    }
+    try {
+      const response = await fetch(`${API_BASE}/api/subscriptions/${item.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("delete failed");
+      setSubscriptions((cur) => cur.filter((e) => e.id !== item.id));
+      if (browsingSubscription?.id === item.id) setBrowsingSubscription(null);
+      showNotice(`已删除订阅源「${item.name}」`);
+    } catch {
+      showNotice("删除订阅失败，请稍后重试", "error");
     }
   }
 
   async function toggleSubscription(item: Subscription) {
     if (typeof item.id === "number") {
-      setSubscriptions((current) => current.map((entry) => entry.id === item.id ? { ...entry, enabled: !entry.enabled } : entry));
+      setSubscriptions((cur) => cur.map((e) => (e.id === item.id ? { ...e, enabled: !e.enabled } : e)));
       return;
     }
     try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/subscriptions/${item.id}/toggle`, { method: "PATCH" });
+      const response = await fetch(`${API_BASE}/api/subscriptions/${item.id}/toggle`, { method: "PATCH" });
       if (!response.ok) throw new Error("toggle failed");
       const updated = (await response.json()) as Subscription;
-      setSubscriptions((current) => current.map((entry) => entry.id === item.id ? updated : entry));
+      setSubscriptions((cur) => cur.map((e) => (e.id === item.id ? updated : e)));
     } catch {
-      setNotice("订阅状态修改失败，请检查下载服务");
+      showNotice("订阅状态切换失败", "error");
     }
-  }
-
-  function addDemoSyncTask(title: string, source: string) {
-    setTasks((current) => [{ id: Date.now() + Math.random(), title, source, status: "排队中", progress: 0, meta: "订阅同步 · 自动跳过已下载内容", tone: "violet", backendStatus: "queued" }, ...current]);
   }
 
   async function syncSubscription(item: Subscription) {
     if (typeof item.id === "number") {
-      addDemoSyncTask(`同步订阅 · ${item.name}`, platformLabels[subscriptionPlatform(item.url)] || subscriptionPlatform(item.url));
-      setNotice(`已开始同步“${item.name}”，已下载内容会自动跳过`);
-      setSubscriptionOpen(false);
+      showNotice(`演示模式：已触发同步「${item.name}」`, "success");
       return;
     }
     try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/subscriptions/${item.id}/sync`, { method: "POST" });
+      const response = await fetch(`${API_BASE}/api/subscriptions/${item.id}/sync`, { method: "POST" });
       if (!response.ok) throw new Error("sync failed");
       const task = fromApiTask((await response.json()) as ApiTask);
-      setTasks((current) => [task, ...current.filter((entry) => entry.id !== task.id)]);
-      setNotice(`已开始同步“${item.name}”，已下载内容会自动跳过`);
-      setSubscriptionOpen(false);
+      setTasks((cur) => [task, ...cur.filter((e) => e.id !== task.id)]);
+      showNotice(`已开始同步「${item.name}」，已下载内容将自动跳过`, "success");
     } catch {
-      setNotice("订阅同步失败，请检查 Cookie、订阅链接和下载服务");
+      showNotice("订阅同步失败，请检查 Cookie 与订阅地址", "error");
     }
   }
 
-  async function syncSubscriptions(platform?: string) {
-    const selected = subscriptions.filter((item) => item.enabled && platformSwitches[subscriptionPlatform(item.url)] !== false && (!platform || subscriptionPlatform(item.url) === platform));
+  async function syncAllSubscriptions() {
+    const selected = subscriptions.filter(
+      (item) => item.enabled && platformSwitches[subscriptionPlatform(item.url)] !== false,
+    );
     if (!selected.length) {
-      setNotice("没有符合条件的已启用订阅");
+      showNotice("当前没有可同步的已启用订阅", "error");
       return;
     }
     if (selected.every((item) => typeof item.id === "number")) {
-      selected.forEach((item, index) => addDemoSyncTask(`同步订阅 · ${item.name}`, platformLabels[subscriptionPlatform(item.url)] || subscriptionPlatform(item.url)));
-      setNotice(`已创建 ${selected.length} 个${platform ? platformLabels[platform] || platform : ""}订阅同步任务`);
-      setSubscriptionOpen(false);
+      showNotice(`演示模式：已创建 ${selected.length} 个同步任务`, "success");
       return;
     }
     try {
-      const apiBase = await getSelectedApiBase();
-      const suffix = platform ? `?platform=${encodeURIComponent(platform)}` : "";
-      const response = await fetch(`${apiBase}/api/subscriptions/sync${suffix}`, { method: "POST" });
+      const response = await fetch(`${API_BASE}/api/subscriptions/sync`, { method: "POST" });
       if (!response.ok) throw new Error("sync failed");
       const created = ((await response.json()) as ApiTask[]).map(fromApiTask);
-      setTasks((current) => [...created, ...current.filter((entry) => !created.some((task) => task.id === entry.id))]);
-      setNotice(`已创建 ${created.length} 个订阅同步任务，重复内容会自动跳过`);
-      setSubscriptionOpen(false);
+      setTasks((cur) => [...created, ...cur.filter((e) => !created.some((t) => t.id === e.id))]);
+      showNotice(`已创建 ${created.length} 个订阅同步任务`, "success", "查看队列", () => navigateTo("feed"));
     } catch {
-      setNotice("批量同步失败，请检查已启用订阅和下载服务");
+      showNotice("批量同步失败，请检查下载服务", "error");
     }
   }
 
@@ -591,9 +907,14 @@ export default function Home({ username }: { username: string }) {
     setPlatformSwitches(next);
     if (new URLSearchParams(window.location.search).get("demo") === "1") return;
     try {
-      const apiBase = await getSelectedApiBase();
-      await fetch(`${apiBase}/api/subscription-platforms`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: next }) });
-    } catch { setNotice("网站同步开关保存失败"); }
+      await fetch(`${API_BASE}/api/subscription-platforms`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: next }),
+      });
+    } catch {
+      showNotice("平台开关保存失败", "error");
+    }
   }
 
   async function browseSubscription(item: Subscription) {
@@ -602,55 +923,65 @@ export default function Home({ username }: { username: string }) {
     setEntriesLoading(true);
     if (typeof item.id === "number") {
       setSubscriptionEntries([
-        { id: "demo-1", title: "NAS 家庭影音整理与自动化", url: "https://example.com/video/1", duration: 742 },
-        { id: "demo-2", title: "本周值得收藏的数码内容", url: "https://example.com/video/2", duration: 518 },
-        { id: "demo-3", title: "旅行影像：海边日落完整记录", url: "https://example.com/video/3", duration: 965 },
+        { id: "demo-1", title: "NAS 家庭影音整理与自动化实践", url: "https://example.com/video/1", duration: 742 },
+        { id: "demo-2", title: "本周值得收藏的效率工具与开源项目", url: "https://example.com/video/2", duration: 518 },
+        { id: "demo-3", title: "旅行影像：海边日落 4K 完整记录", url: "https://example.com/video/3", duration: 965 },
       ]);
       setEntriesLoading(false);
       return;
     }
     try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/subscriptions/${item.id}/entries`);
+      const response = await fetch(`${API_BASE}/api/subscriptions/${item.id}/entries`);
       if (!response.ok) throw new Error("load failed");
       setSubscriptionEntries(await response.json());
-    } catch { setNotice("读取收藏目录失败，请检查 Cookie 和订阅地址"); setSubscriptionEntries([]); }
-    finally { setEntriesLoading(false); }
+    } catch {
+      showNotice("读取订阅目录失败，请检查 Cookie 与订阅地址", "error");
+      setSubscriptionEntries([]);
+    } finally {
+      setEntriesLoading(false);
+    }
   }
 
   async function downloadSelectedEntries() {
-    if (!browsingSubscription || !selectedEntries.size) { setNotice("请先勾选要下载的内容"); return; }
-    const urls = subscriptionEntries.filter((entry) => selectedEntries.has(entry.id)).map((entry) => entry.url);
+    if (!browsingSubscription || !selectedEntries.size) return;
+    const urls = subscriptionEntries.filter((e) => selectedEntries.has(e.id)).map((e) => e.url);
     if (typeof browsingSubscription.id === "number") {
-      urls.forEach((_, index) => addDemoSyncTask(`手动选择 · ${subscriptionEntries.filter((entry) => selectedEntries.has(entry.id))[index].title}`, platformLabels[subscriptionPlatform(browsingSubscription.url)] || "订阅"));
-      setNotice(`已创建 ${urls.length} 个选中内容的下载任务`);
-      navigateTo("tasks");
+      showNotice(`演示模式：已将 ${urls.length} 项加入下载队列`, "success");
+      navigateTo("feed");
       return;
     }
     try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/subscriptions/${browsingSubscription.id}/entries`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ urls }) });
+      const response = await fetch(`${API_BASE}/api/subscriptions/${browsingSubscription.id}/entries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urls }),
+      });
       if (!response.ok) throw new Error("download failed");
-      const created = await response.json() as ApiTask[];
-      setTasks((current) => [...created.map(fromApiTask), ...current]);
-      setNotice(`已创建 ${created.length} 个下载任务`);
-      navigateTo("tasks");
-    } catch { setNotice("创建选中内容的下载任务失败"); }
+      const created = ((await response.json()) as ApiTask[]).map(fromApiTask);
+      setTasks((cur) => [...created, ...cur]);
+      showNotice(`已创建 ${created.length} 个下载任务`, "success");
+      navigateTo("feed");
+    } catch {
+      showNotice("创建选中内容下载任务失败", "error");
+    }
+  }
+
+  // Cookies
+  function addCookieRow(domain = "") {
+    cookieEditingRef.current = true;
+    setCookieRows((cur) =>
+      domain && cur.some((r) => r.domain === domain) ? cur : [...cur, { id: Date.now() + Math.random(), domain, cookie: "" }],
+    );
   }
 
   function updateCookieRow(id: number, field: "domain" | "cookie", value: string) {
     cookieEditingRef.current = true;
-    setCookieRows((current) => current.map((row) => row.id === id ? { ...row, [field]: value } : row));
-  }
-
-  function addCookieRow(domain = "") {
-    cookieEditingRef.current = true;
-    setCookieRows((current) => domain && current.some((row) => row.domain === domain) ? current : [...current, { id: Date.now(), domain, cookie: "" }]);
+    setCookieRows((cur) => cur.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
   }
 
   function removeCookieRow(id: number) {
     cookieEditingRef.current = true;
-    setCookieRows((current) => current.filter((item) => item.id !== id));
+    setCookieRows((cur) => cur.filter((r) => r.id !== id));
   }
 
   function clearCookieRows() {
@@ -660,31 +991,32 @@ export default function Home({ username }: { username: string }) {
 
   async function saveCookies() {
     const rules = cookieRows
-      .map(({ domain, cookie }) => ({ domain: domain.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0].replace(/^\./, "").replace(/^www\./, ""), cookie: cookie.trim() }))
-      .filter((rule) => rule.domain || rule.cookie);
-    if (rules.some((rule) => !rule.domain || !rule.cookie)) {
-      setNotice("每一行都需要同时填写网站域名和 Cookie");
+      .map(({ domain, cookie }) => ({
+        domain: domain.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0].replace(/^\./, "").replace(/^www\./, ""),
+        cookie: cookie.trim(),
+      }))
+      .filter((r) => r.domain || r.cookie);
+
+    if (rules.some((r) => !r.domain || !r.cookie)) {
+      showNotice("每一行都需要同时填写网站域名和 Cookie", "error");
       return;
     }
     if (new URLSearchParams(window.location.search).get("demo") === "1") {
-      setNotice("演示模式：Cookie 配置已模拟保存，不会写入电脑或 NAS");
       cookieEditingRef.current = false;
-      setCookieOpen(false);
+      showNotice("演示模式：Cookie 配置已模拟保存", "success");
       return;
     }
     try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/cookies`, {
+      const response = await fetch(`${API_BASE}/api/cookies`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rules }),
       });
       if (!response.ok) throw new Error("save failed");
       cookieEditingRef.current = false;
-      setNotice("Cookie 已保存在 NASFlow 本地数据目录，下载时会按域名自动使用");
-      setCookieOpen(false);
+      showNotice("Cookie 已安全保存到 NAS 本地数据目录", "success");
     } catch {
-      setNotice("Cookie 保存失败，请检查域名格式和下载服务");
+      showNotice("Cookie 保存失败，请检查域名格式与下载服务", "error");
     }
   }
 
@@ -705,350 +1037,195 @@ export default function Home({ username }: { username: string }) {
         if (!domain || !name) continue;
         grouped.set(domain, [...(grouped.get(domain) || []), `${name}=${value}`]);
       }
-      if (!grouped.size) throw new Error("invalid cookies file");
+      if (!grouped.size) throw new Error("invalid");
       cookieEditingRef.current = true;
-      setCookieRows(Array.from(grouped.entries()).map(([domain, pairs], index) => ({ id: Date.now() + index, domain, cookie: pairs.join("; ") })));
-      setNotice(`已从插件导出的文件中识别 ${grouped.size} 个网站，请检查后保存`);
+      setCookieRows(
+        Array.from(grouped.entries()).map(([domain, pairs], index) => ({
+          id: Date.now() + index,
+          domain,
+          cookie: pairs.join("; "),
+        })),
+      );
+      showNotice(`已从 cookies.txt 识别 ${grouped.size} 个网站，核对后点击「保存 Cookie 配置」生效`, "success");
     } catch {
-      setNotice("没有识别出 Netscape cookies.txt，请确认文件由 Cookie 导出插件生成");
+      showNotice("未识别出有效的 Netscape cookies.txt 文件", "error");
     }
   }
 
-  async function cancelTask(task: Task) {
-    const isRemote = typeof task.id === "string";
-    if (!isRemote) {
-      setTasks((current) => current.filter((item) => item.id !== task.id));
-      return;
-    }
-    try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/tasks/${task.id}/cancel`, { method: "POST" });
-      if (!response.ok) throw new Error("action failed");
-      const updated = fromApiTask((await response.json()) as ApiTask);
-      setTasks((current) => current.map((item) => item.id === task.id ? updated : item));
-      setNotice("任务已取消，可在历史记录中重试或删除");
-    } catch {
-      setNotice("操作未完成，请检查下载服务是否在线");
-    }
-  }
-
-  async function retryTask(task: Task) {
-    try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/tasks/${task.id}/retry`, { method: "POST" });
-      if (!response.ok) throw new Error("retry failed");
-      const updated = fromApiTask((await response.json()) as ApiTask);
-      setTasks((current) => current.map((item) => item.id === task.id ? updated : item));
-      setNotice("任务已重新加入队列");
-    } catch {
-      setNotice("重试失败，请检查下载服务是否在线");
-    }
-  }
-
-  async function deleteTask(task: Task) {
-    if (typeof task.id !== "string") {
-      setTasks((current) => current.filter((item) => item.id !== task.id));
-      return;
-    }
-    if (!window.confirm(`确定删除“${task.title}”的任务记录吗？已下载的文件不会被删除。`)) return;
-    try {
-      const apiBase = await getSelectedApiBase();
-      const response = await fetch(`${apiBase}/api/tasks/${task.id}`, { method: "DELETE" });
-      if (!response.ok) throw new Error("delete failed");
-      setTasks((current) => current.filter((item) => item.id !== task.id));
-      setNotice("任务记录已删除，下载文件仍保留在 NAS 中");
-    } catch {
-      setNotice("删除失败，请刷新后重试");
-    }
-  }
-
-  function updateCollection(group: Collection) {
-    setCollections((current) => current.map((item) => item.id === group.id ? group : item));
-  }
-
-  async function openShareManager(task: Task) {
-    if (typeof task.id !== "string") return;
-    setShareTask(task);
-    setShareItems([]);
-    setNewShareUrl("");
-    setShareMessage("");
-    try {
-      const response = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(task.id)}/shares`, { cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail || "读取分享链接失败");
-      setShareItems(payload as MediaShare[]);
-    } catch (cause) {
-      setShareMessage(cause instanceof Error ? cause.message : "读取分享链接失败");
-    }
-  }
-
-  async function createShareLink() {
-    if (!shareTask || typeof shareTask.id !== "string") return;
-    setShareBusy(true);
-    setShareMessage("");
-    try {
-      const response = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(shareTask.id)}/shares`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plays: sharePlays }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail || "创建分享链接失败");
-      setNewShareUrl(`${window.location.origin}/media/share/${encodeURIComponent(payload.token)}`);
-      setShareItems((items) => [payload as MediaShare, ...items]);
-    } catch (cause) {
-      setShareMessage(cause instanceof Error ? cause.message : "创建分享链接失败");
-    } finally {
-      setShareBusy(false);
-    }
-  }
-
-  async function copyShareLink() {
-    if (!newShareUrl) return;
-    try {
-      await navigator.clipboard.writeText(newShareUrl);
-      setShareMessage("链接已复制，可以发给对方了。");
-    } catch {
-      setShareMessage("复制失败，请手动选择并复制上方链接。");
-    }
-  }
-
-  async function revokeShare(item: MediaShare) {
-    try {
-      const response = await fetch(`${API_BASE}/api/shares/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.detail || "撤销分享链接失败");
-      setShareItems((items) => items.map((candidate) => candidate.id === item.id ? { ...candidate, revoked: true } : candidate));
-    } catch (cause) {
-      setShareMessage(cause instanceof Error ? cause.message : "撤销分享链接失败");
-    }
-  }
+  const isSplitWorkspace = activeTab === "feed" || activeTab === "videos" || activeTab === "notes";
 
   return (
-    <main>
-      {menuOpen && <button className="menu-backdrop" aria-label="关闭导航" onClick={() => setMenuOpen(false)} />}
-      <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
-        <div className="brand"><img className="brand-mark" src="/nasflow-icon.png" alt="" /><span>NAS<span>Flow</span></span></div>
-        <nav aria-label="主要导航">
-          <button className={activeNav === "overview" ? "active" : ""} onClick={() => navigateTo("overview")}><span>↓</span>首页（下载中心） <b>{active}</b></button>
-          <button className={activeNav === "library" ? "active" : ""} onClick={() => navigateTo("library")}><span>▦</span>媒体库</button>
-          <button className={activeNav === "subscriptions" ? "active" : ""} onClick={() => navigateTo("subscriptions")}><span>◎</span>订阅中心</button>
-          <p>管理</p>
-          <button className={activeNav === "cookies" ? "active" : ""} onClick={() => navigateTo("cookies")}><span>◇</span>账号与 Cookies</button>
-          <button className={activeNav === "notifications" ? "active" : ""} onClick={() => navigateTo("notifications")}><span>♢</span>通知推送</button>
-          <button className={activeNav === "settings" ? "active" : ""} onClick={() => navigateTo("settings")}><span>⚙</span>系统设置</button>
-        </nav>
-        <div className="storage-card">
-          <div><span>下载盘空间</span><strong>{storage ? `${storage.percent}%` : "--"}</strong></div>
-          <div className="storage-bar"><i style={{ width: `${storage?.percent || 0}%` }} /></div>
-          <small>{storage ? `${formatBytes(storage.used)} / ${formatBytes(storage.total)}` : "连接服务后显示真实容量"}</small>
-          {storage && <small className="storage-free">剩余 {formatBytes(storage.free)}</small>}
-        </div>
-        <div className="system-state"><i className={connected ? "" : "offline"} /> {connected ? "NAS 服务已连接" : "NAS 服务未连接"} <span>v0.2.0</span></div>
-      </aside>
+    <div className="lh-shell">
+      <TopNav
+        activeTab={activeTab}
+        onSelectTab={navigateTo}
+        documentCapture={documentCapture}
+        activeCount={totalActiveCount}
+        connected={connected}
+        storage={storage}
+        username={username}
+      />
 
-      <section className="workspace" id="overview">
-        <header>
-          <button className="mobile-menu" aria-label="打开导航" onClick={() => setMenuOpen(true)}>☰</button>
-          <div><h1>{{ overview: "下载中心", library: "媒体库", subscriptions: "订阅中心", cookies: "账号与 Cookies", notifications: "通知推送", settings: "系统设置" }[activeNav] || "NASFlow"}</h1><p>{{ overview: "添加链接、查看进度并管理最近下载。", library: "管理已经完成、失败或取消的任务记录。", subscriptions: "统一管理平台、订阅源和同步状态。", cookies: "按网站独立管理登录凭据。", notifications: "集中配置任务和订阅消息提醒。", settings: "调整下载服务与系统偏好。" }[activeNav]}</p></div>
-          <div className="header-actions"><button aria-label="查看通知">♢<i /></button><span className="avatar">{username.slice(0, 1).toUpperCase()}</span><LogoutButton /></div>
-        </header>
+      <main className={`lh-main ${isSplitWorkspace ? "" : "narrow"}`}>
+        {deviceSave && (
+          <DeviceSaveBanner
+            state={deviceSave}
+            onSaveToFolder={(task) => void saveTaskToFolder(task)}
+            onCancel={cancelDeviceSave}
+            onBrowserDownload={(title, downloadUrl) => beginBrowserDownload(title, downloadUrl)}
+            onClose={() => setDeviceSave(null)}
+          />
+        )}
 
-        {deviceSave && <aside className={`device-save-status ${deviceSave.phase}`} aria-label="保存到设备进度">
-          <div role="status" aria-live="polite"><strong>{deviceSave.phase === "browser" ? "已交给浏览器下载" : deviceSave.phase === "choosing" ? "等待选择保存位置" : deviceSave.phase === "saving" ? "正在保存到此设备" : deviceSave.phase === "saved" ? "保存完成" : deviceSave.phase === "cancelled" ? "已取消保存" : "保存失败"}</strong><span className="device-save-title" title={deviceSave.title}>{deviceSave.title}</span><p>{deviceSave.message}</p></div>
-          {deviceSave.phase === "saving" && <progress aria-label="文件传输进度" max={deviceSave.total || 1} value={deviceSave.total ? deviceSave.received : undefined} />}
-          {(deviceSave.phase === "saving" || deviceSave.phase === "saved") && <small>{deviceSave.received ? formatBytes(deviceSave.received) : "0 B"}{deviceSave.total !== null ? ` / ${formatBytes(deviceSave.total)}` : ""}</small>}
-          {deviceSave.phase === "browser" && deviceSave.folderTask && <button className="device-save-folder" type="button" onClick={() => { if (deviceSave.folderTask) void saveTaskToFolder(deviceSave.folderTask); }}>选择保存位置另存一份</button>}
-          {(deviceSave.phase === "saving" || deviceSave.phase === "choosing") && <button className="device-save-folder" type="button" onClick={cancelDeviceSave}>取消保存</button>}
-          {(deviceSave.phase === "error" || deviceSave.phase === "cancelled") && deviceSave.folderTask && <button className="device-save-folder" type="button" onClick={() => { if (deviceSave.folderTask) void saveTaskToFolder(deviceSave.folderTask); }}>重试保存</button>}
-          {!["browser", "saved"].includes(deviceSave.phase) && <a className="device-save-direct" href={deviceSave.url} download onClick={() => beginBrowserDownload(deviceSave.title, deviceSave.url)}>改用浏览器下载 ⇩</a>}
-          {deviceSave.phase !== "saving" && deviceSave.phase !== "choosing" && <button className="device-save-close" type="button" onClick={() => setDeviceSave(null)} aria-label="关闭保存提示">×</button>}
-        </aside>}
+        {isSplitWorkspace && (
+          <>
+            <CaptureBar
+              url={url}
+              onUrlChange={setUrl}
+              mode={captureMode}
+              onModeChange={setCaptureMode}
+              documentCapture={documentCapture}
+              quality={quality}
+              onQualityChange={setQuality}
+              saveToObsidian={saveToObsidian}
+              onSaveToObsidianChange={setSaveToObsidian}
+              duplicatePolicy={duplicatePolicy}
+              onDuplicatePolicyChange={setDuplicatePolicy}
+              submitting={submitting}
+              notice={notice}
+              onSubmit={(event) => void handleCaptureSubmit(event)}
+            />
 
-        {activeNav === "overview" && <><section className="capture-card">
-          <div className="capture-copy"><span className="spark">✦</span><div><h2>把喜欢的内容，带回家。</h2><p>粘贴视频、图集或作品集链接；完成后可在媒体库保存到电脑或手机。</p></div></div>
-          <form onSubmit={createTask}>
-            <label><span>↗</span><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="粘贴视频链接或分享文案…" aria-label="媒体链接" /></label>
-            <button type="submit" disabled={submitting}>{submitting ? "正在读取…" : "开始下载"} <span>→</span></button>
-          </form>
-          <div className="capture-options">
-            <div className="capture-option-row supported-row">
-              <div className="supported"><span className="mini yt">▶</span><span className="mini bilibili">B</span><span className="mini insta">◎</span><span className="mini x">𝕏</span><span className="mini note">R</span><span>支持 1000+ 网站</span></div>
+            <div className="lh-split">
+              <ArchiveFeed
+                view={activeTab}
+                documentCapture={documentCapture}
+                tasks={tasks}
+                collections={collections}
+                notes={notesData.tasks}
+                notesTotal={notesData.total}
+                notesPage={notesPage}
+                notesPageSize={NOTES_PAGE_SIZE}
+                notesError={notesError}
+                retryingNoteId={retryingNoteId}
+                focusCollection={focusCollection}
+                onUpdateCollection={(group) =>
+                  setCollections((cur) => cur.map((item) => (item.id === group.id ? group : item)))
+                }
+                onShareTask={(task) => void openShareManager(task)}
+                onSaveTask={handleSaveTask}
+                onRetryTask={(task) => void retryTask(task)}
+                onDeleteTask={(task) => void deleteTask(task)}
+                onRetryNote={(note) => void handleRetryNote(note)}
+                onCopyNotePath={(path) => void handleCopyNotePath(path)}
+                onRefreshNotes={() => setNotesRevision((r) => r + 1)}
+                onNotesPageChange={setNotesPage}
+              />
+
+              <LiveQueue
+                activeDownloads={activeDownloads}
+                activeCollections={activeCollections}
+                activeNotes={activeNotes}
+                connected={connected}
+                documentCapture={documentCapture}
+                notesConnected={notesConnected}
+                storage={storage}
+                enabledSubscriptionCount={enabledSubscriptionCount}
+                onCancelTask={(task) => void cancelTask(task)}
+                onOpenSubscriptions={() => navigateTo("subscriptions")}
+                onOpenCollection={(group) => {
+                  setFocusCollection({ id: group.id, request: Date.now() });
+                  navigateTo("videos");
+                }}
+              />
             </div>
-            <div className="capture-option-row preference-row">
-              <label className="capture-select">NAS 目录 <select aria-label="保存目录"><option>{saveToObsidian ? "/downloads/Obsidian视频" : "/downloads/自动分类"}</option><option>/downloads/视频</option><option>/downloads/图片</option></select></label>
-              <label className="capture-select">画质 <select value={quality} onChange={(e) => setQuality(e.target.value)} aria-label="下载画质"><option>自动选择最佳画质</option><option>最高 4K</option><option>最高 1080P</option><option>仅音频</option></select></label>
-              <label className="obsidian-option" title="视频仍保存在媒体目录，只在 Obsidian 创建索引笔记"><span className="obsidian-logo">O</span><span><b>同时收藏到 Obsidian</b><small>创建视频笔记，视频仍单独保存</small></span><input type="checkbox" checked={saveToObsidian} onChange={(event) => setSaveToObsidian(event.target.checked)} aria-label="同时收藏到 Obsidian" /></label>
-            </div>
-          </div>
-          {notice && <p className="notice" role="status">{notice}</p>}
-        </section>
+          </>
+        )}
 
-        <section className="panel task-panel download-center-tasks" id="tasks">
-            <div className="panel-title"><div><h3>当前下载</h3><span>{active} 个进行中 · {tasks.length + collections.length} 个任务（合集按 1 个计）</span></div><span className={`connection-badge ${connected ? "online" : ""}`}>{connected ? "服务已连接" : "服务未连接"}</span></div>
-            <div className="task-filter-tabs" aria-label="任务状态筛选">{([['active', '进行中', active], ['running', '下载中', tasks.filter((task) => task.status === '下载中').length + collections.filter((group) => collectionMatches(group, 'download', 'running')).length], ['queued', '等待中', tasks.filter((task) => task.status === '排队中').length + collections.filter((group) => collectionMatches(group, 'download', 'queued')).length], ['failed', '失败或取消', tasks.filter((task) => task.status === '失败' || task.status === '已取消').length + collections.filter((group) => collectionMatches(group, 'download', 'failed')).length]] as const).map(([value, label, count]) => <button key={value} className={taskFilter === value ? "active" : ""} onClick={() => setTaskFilter(value)}>{label}<span>{count}</span></button>)}</div>
-            <CollectionGroups collections={collections} mode="download" filter={taskFilter} focus={focusCollection} onUpdate={updateCollection} onShare={(item) => void openShareManager(fromApiTask(item))} onSave={(event, item) => void saveTaskToDevice(event, fromApiTask(item))} />
-            <div className="task-list">
-              {homeTasks.map((task) => (
-                <article className="task" key={task.id}>
-                  <SourceMark tone={task.tone} label={task.source} />
-                  <div className="task-main">
-                    <div className="task-top"><div><h4>{task.title}</h4><p>{task.source}</p><TaskDate value={task.createdAt} /></div><strong className={task.status === "排队中" ? "queued" : task.status === "失败" ? "failed" : ""}>{task.status === "排队中" || task.status === "失败" || task.status === "已取消" ? task.status : `${task.progress}%`}</strong></div>
-                    <div className="progress"><i style={{ width: `${task.progress || 3}%` }} /></div>
-                    <div className="task-details"><span>{task.speed || (task.status === "排队中" ? "等待空闲任务槽" : task.meta)}</span><span>{task.eta ? `剩余 ${task.eta}` : task.status}</span></div>
-                  </div>
-                  <div className="task-row-actions">{task.status === "已完成" && typeof task.id === "string" && <a className="device-download" href={taskFileUrl(task)} download onClick={(event) => saveTaskToDevice(event, task)} aria-label={`保存 ${task.title} 到当前设备`} title="保存到此设备"><span aria-hidden="true">⇩</span></a>}{(task.status === "失败" || task.status === "已取消") && <button onClick={() => retryTask(task)} aria-label={`重试 ${task.title}`}>↻</button>}{(task.status === "下载中" || task.status === "排队中") && <button onClick={() => cancelTask(task)} aria-label={`取消 ${task.title}`}>×</button>}</div>
-                </article>
-              ))}
-              {!homeTasks.length && !collections.some((group) => collectionMatches(group, "download", taskFilter)) && <div className="empty">当前筛选条件下没有任务。</div>}
-            </div>
-        </section>
-
-        </>}
-
-        {activeNav === "library" && <section className="content-grid single-view">
-
-          <div className="panel recent-panel" id="library">
-            <div className="panel-title library-panel-title">
-              <div><h3>历史记录</h3><span>{filteredHistoryTasks.length} 个视频 · {collections.filter((group) => collectionMatches(group, "library", historyFilter)).length} 个合集</span></div>
-              <div className="library-filter-tabs" role="tablist" aria-label="历史记录筛选">
-                {([['all', '全部', historyTasks.length], ['completed', '已完成', historyTasks.filter((task) => task.status === '已完成').length], ['failed', '失败', historyTasks.filter((task) => task.status === '失败').length], ['cancelled', '已取消', historyTasks.filter((task) => task.status === '已取消').length]] as const).map(([value, label, count]) => <button key={value} type="button" role="tab" aria-selected={historyFilter === value} className={historyFilter === value ? "active" : ""} onClick={() => setHistoryFilter(value)}>{label}<span>{count + collections.filter((group) => collectionMatches(group, "library", value)).length}</span></button>)}
-              </div>
-            </div>
-            <CollectionGroups collections={collections} mode="library" filter={historyFilter} onUpdate={updateCollection} onShare={(item) => void openShareManager(fromApiTask(item))} onSave={(event, item) => void saveTaskToDevice(event, fromApiTask(item))} />
-            <div className="finished-list">
-              {filteredHistoryTasks.map((task, index) => (
-                <article key={task.id}>
-                  <span className={`finished-cover cover-${index % 3 + 1}`}>{task.source.slice(0, 1)}</span>
-                  <div><h4>{task.title}</h4><p>{task.source} · {task.meta}</p><TaskDate value={task.createdAt} /></div>
-                  <time className={`history-status ${task.status === "文件不存在" ? "missing" : task.backendStatus || ""}`}>{task.status}</time>
-                  <div className="history-actions">
-                    {task.status === "已完成" && task.mediaAvailable && typeof task.id === "string" && <Link className="media-play" href={`/media/play/${encodeURIComponent(task.id)}`} prefetch={false} aria-label={`播放 ${task.title}`} title="播放"><span aria-hidden="true">▶</span></Link>}
-                    {task.status === "已完成" && task.mediaAvailable && typeof task.id === "string" && <button type="button" className="media-share" onClick={() => void openShareManager(task)} aria-label={`分享 ${task.title}`} title="分享播放链接">↗</button>}
-                    {task.status === "已完成" && typeof task.id === "string" && <a className="device-download" href={taskFileUrl(task)} download onClick={(event) => saveTaskToDevice(event, task)} aria-label={`保存 ${task.title} 到当前设备`} title="保存到此设备"><span aria-hidden="true">⇩</span></a>}
-                    {(task.status === "失败" || task.status === "已取消" || task.status === "文件不存在") && <button onClick={() => retryTask(task)} aria-label={`${task.status === "文件不存在" ? "重新下载" : "重试"} ${task.title}`} title={task.status === "文件不存在" ? "重新下载" : "重试"}>↻</button>}
-                    <button className="delete-button" onClick={() => deleteTask(task)} aria-label={`删除 ${task.title}`}>×</button>
-                  </div>
-                </article>
-              ))}
-              {!filteredHistoryTasks.length && !collections.some((group) => collectionMatches(group, "library", historyFilter)) && <div className="empty">当前筛选条件下没有历史记录。</div>}
-            </div>
-          </div>
-        </section>}
-
-        {activeNav === "subscriptions" && (
-          <div className="standalone-view subscription-standalone">
-            <section className="subscription-dashboard">
-              <div className="subscription-heading subscription-center-heading">
-                <div><span>订阅中心</span><p>按平台管理频道、作者和收藏夹，自动发现新增内容。</p></div>
-                <div className="subscription-heading-actions"><button onClick={() => setShowSubscriptionForm((value) => !value)}>＋ 添加订阅</button><button className="heading-action" onClick={() => syncSubscriptions()}>↻ 同步全部</button></div>
-              </div>
-              <section className="automation-strip subscription-automation">
-                <div><span className="automation-icon">◎</span><div><h3>订阅自动更新</h3><p>按设定周期检查收藏夹与频道，只下载新增内容。</p></div></div>
-                <div className="automation-pills"><span>自动去重</span><span>按平台启停</span><span>{subscriptions.filter((item) => item.enabled).length} 个订阅运行中</span></div>
-                <button type="button" onClick={() => syncSubscriptions()}>立即同步全部</button>
-              </section>
-              <section className="platform-settings">
-                <div><h3>更新网站</h3><p>关闭某个平台后，自动同步和“同步全部”都会跳过该网站；仍可进入单个订阅手动挑选内容。</p></div>
-                <div className="platform-switch-list">
-                  {["youtube", "bilibili", "instagram", "x"].map((platform) => <article key={platform}><span className={`platform-logo ${platform}`}>{platform === "youtube" ? "▶" : platform === "bilibili" ? "B" : platform === "instagram" ? "◎" : "X"}</span><div><strong>{platformLabels[platform]}</strong><small>{platformSwitches[platform] ? "已启用" : "已关闭"} · {subscriptions.filter((item) => subscriptionPlatform(item.url) === platform).length} 个订阅</small></div><button className={`subscription-switch ${platformSwitches[platform] ? "on" : ""}`} onClick={() => togglePlatform(platform)} aria-label={`${platformSwitches[platform] ? "关闭" : "开启"}${platformLabels[platform]}同步`} aria-pressed={platformSwitches[platform]}><i /></button></article>)}
-                </div>
-              </section>
-              <div className="subscription-overview">
-                <article><span>订阅总数</span><strong>{subscriptions.length}</strong><small>个订阅源</small></article>
-                <article><span>今日新增</span><strong>{subscriptionsAddedToday}</strong><small>今天添加</small></article>
-                <article><span>待同步</span><strong>{pendingSubscriptions}</strong><small>尚未运行</small></article>
-                <article><span>最近同步</span><strong className="sync-time">{latestSubscriptionSync ? new Date(latestSubscriptionSync).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) : "—"}</strong><small>{latestSubscriptionSync ? new Date(latestSubscriptionSync).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "暂无记录"}</small></article>
-              </div>
-              {showSubscriptionForm && <form className="subscription-form" onSubmit={createSubscription}>
-                <label>订阅名称<input value={subscriptionName} onChange={(event) => setSubscriptionName(event.target.value)} placeholder="例如：喜欢的科技频道" /></label>
-                <label>频道或收藏夹链接<input value={subscriptionUrl} onChange={(event) => setSubscriptionUrl(event.target.value)} placeholder="https://..." /></label>
-                <button type="submit">添加订阅</button>
-              </form>}
-              <div className="subscription-list">
-                <div className="subscription-list-title"><h3>订阅列表</h3><span>{subscriptions.length} 个</span></div>
-                <div className="subscription-table-head"><span>名称</span><span>平台</span><span>链接</span><span>更新周期</span><span>状态</span><span>操作</span></div>
-                {subscriptions.map((item) => (
-                  <article key={item.id}>
-                    <div className="subscription-name"><span className="subscription-source">{(platformLabels[subscriptionPlatform(item.url)] || "站").slice(0, 1)}</span><div><h4>{item.name}</h4><p>{item.last_checked_at ? `最近 ${new Date(item.last_checked_at).toLocaleString("zh-CN")}` : "尚未同步"}</p></div></div>
-                    <span className="platform-cell">{platformLabels[subscriptionPlatform(item.url)] || subscriptionPlatform(item.url)}</span>
-                    <a className="subscription-url" href={item.url} target="_blank" rel="noreferrer">{item.url}</a>
-                    <span className="interval-cell">每 {item.interval_minutes / 60} 小时</span>
-                    <span className={`subscription-status ${item.enabled ? "enabled" : ""}`}>{item.enabled ? "已启用" : "已暂停"}</span>
-                    <div className="subscription-item-actions">
-                      <button className="browse-one" onClick={() => browseSubscription(item)}>浏览内容</button>
-                      <button className="sync-one" onClick={() => syncSubscription(item)}>同步</button>
-                      <button className={`subscription-switch ${item.enabled ? "on" : ""}`} onClick={() => toggleSubscription(item)} aria-label={`${item.enabled ? "暂停" : "启用"} ${item.name}`} aria-pressed={item.enabled}><i /></button>
-                    </div>
-                  </article>
-                ))}
-                {!subscriptions.length && <div className="empty">还没有订阅，添加一个试试。</div>}
-              </div>
-              {browsingSubscription && <section className="entry-browser">
-                <div className="entry-browser-heading"><div><span>收藏目录</span><h3>{browsingSubscription.name}</h3><p>勾选真正想保存的内容，再创建下载任务。</p></div><button onClick={() => setBrowsingSubscription(null)}>×</button></div>
-                {entriesLoading ? <div className="empty">正在读取目录内容…</div> : <div className="entry-list">
-                  {subscriptionEntries.map((entry) => <label key={entry.id}><input type="checkbox" checked={selectedEntries.has(entry.id)} onChange={() => setSelectedEntries((current) => { const next = new Set(current); next.has(entry.id) ? next.delete(entry.id) : next.add(entry.id); return next; })} /><span className="entry-cover">▶</span><div><strong>{entry.title}</strong><small>{entry.duration ? `${Math.floor(entry.duration / 60)} 分 ${entry.duration % 60} 秒` : "时长未知"}</small></div><a href={entry.url} target="_blank" rel="noreferrer">原页面</a></label>)}
-                  {!subscriptionEntries.length && <div className="empty">没有读取到可下载内容。</div>}
-                </div>}
-                <div className="entry-actions"><button onClick={() => setSelectedEntries(new Set(subscriptionEntries.map((entry) => entry.id)))}>全选</button><span>已选择 {selectedEntries.size} 项</span><button className="primary" onClick={downloadSelectedEntries}>下载选中内容</button></div>
-              </section>}
-            </section>
+        {!isSplitWorkspace && notice && (
+          <div className={`lh-capture-notice ${notice.tone || ""}`} role="status">
+            <span>{notice.text}</span>
+            {notice.actionLabel && notice.onAction && (
+              <button type="button" className="lh-capture-notice-link" onClick={notice.onAction}>
+                {notice.actionLabel}
+              </button>
+            )}
           </div>
         )}
 
-        {activeNav === "cookies" && (
-          <div className="standalone-view">
-            <section className="cookie-drawer cookie-page">
-              <div className="subscription-heading">
-                <div><span>本地凭据</span><h2 id="cookie-title">账号与 Cookies</h2><p>每个网站单独一行，下载时按链接域名自动匹配。</p></div>
-              </div>
-              <div className="cookie-security">Cookie 等同于登录凭据，只保存在 NASFlow 的本地数据目录。不要从陌生设备访问或截图分享。</div>
-              <div className="cookie-import-card">
-                <div><strong>通过浏览器插件获取</strong><p>推荐使用 Get cookies.txt LOCALLY 等本地导出插件，在已登录的网站导出 Netscape cookies.txt 后直接导入。</p></div>
-                <label>导入 cookies.txt<input type="file" accept=".txt,text/plain" onChange={importCookieFile} /></label>
-              </div>
-              <div className="cookie-domain-guide">
-                <div><strong>常用视频网站</strong><span>点击网站可自动填写域名；也可以手动输入其他网站。</span></div>
-                <div>{COOKIE_DOMAIN_PRESETS.map((preset) => <button type="button" key={preset.domain} onClick={() => addCookieRow(preset.domain)}><b>{preset.label}</b><code>{preset.domain}</code></button>)}</div>
-              </div>
-              <div className="cookie-table">
-                <div className="cookie-table-head"><span>网站域名</span><span>Cookie 内容</span><span /></div>
-                {cookieRows.map((row) => (
-                  <div className="cookie-row" key={row.id}>
-                    <input value={row.domain} onChange={(event) => updateCookieRow(row.id, "domain", event.target.value)} placeholder="例如 youtube.com" aria-label="网站域名" />
-                    <input type="password" value={row.cookie} onChange={(event) => updateCookieRow(row.id, "cookie", event.target.value)} placeholder="粘贴 Cookie 字符串" aria-label={`${row.domain || "网站"} Cookie`} />
-                    <button onClick={() => removeCookieRow(row.id)} aria-label={`删除 ${row.domain || "Cookie 行"}`}>×</button>
-                  </div>
-                ))}
-              </div>
-              <button className="add-cookie-row" onClick={() => addCookieRow()}>＋ 添加一个网站</button>
-              <div className="cookie-actions"><button onClick={clearCookieRows}>清空</button><button className="primary" onClick={saveCookies}>保存 Cookie 配置</button></div>
-            </section>
-          </div>
+        {activeTab === "subscriptions" && (
+          <SubscriptionsView
+            subscriptions={subscriptions}
+            platformSwitches={platformSwitches}
+            showForm={showSubscriptionForm}
+            onToggleForm={() => setShowSubscriptionForm((v) => !v)}
+            name={subscriptionName}
+            onNameChange={setSubscriptionName}
+            url={subscriptionUrl}
+            onUrlChange={setSubscriptionUrl}
+            lookbackDays={subscriptionLookback}
+            onLookbackDaysChange={setSubscriptionLookback}
+            intervalMinutes={subscriptionInterval}
+            onIntervalMinutesChange={setSubscriptionInterval}
+            syncImmediately={subscriptionSyncNow}
+            onSyncImmediatelyChange={setSubscriptionSyncNow}
+            onCreate={(e) => void createSubscription(e)}
+            onUpdateSubscription={(item, patch) => void updateSubscription(item, patch)}
+            onDeleteSubscription={(item) => void deleteSubscription(item)}
+            onTogglePlatform={(p) => void togglePlatform(p)}
+            onToggleSubscription={(item) => void toggleSubscription(item)}
+            onSyncOne={(item) => void syncSubscription(item)}
+            onSyncAll={() => void syncAllSubscriptions()}
+            browsing={browsingSubscription}
+            entries={subscriptionEntries}
+            entriesLoading={entriesLoading}
+            selectedEntries={selectedEntries}
+            onBrowse={(item) => void browseSubscription(item)}
+            onCloseBrowse={() => setBrowsingSubscription(null)}
+            onToggleEntry={(id) =>
+              setSelectedEntries((cur) => {
+                const next = new Set(cur);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+            onSelectAllEntries={() => setSelectedEntries(new Set(subscriptionEntries.map((e) => e.id)))}
+            onDownloadSelected={() => void downloadSelectedEntries()}
+          />
         )}
 
-        {activeNav === "notifications" && <section className="standalone-view simple-page"><h2>通知推送</h2><p>下载完成、失败以及订阅发现新内容时，都可以在这里统一配置提醒。</p><div className="simple-card"><strong>推送渠道</strong><span>该功能正在接入，后续可独立启用，不会挤在下载页面中。</span></div></section>}
-        {activeNav === "settings" && <section className="standalone-view simple-page"><h2>系统设置</h2><p>下载任务先保存在 NAS；完成后可在媒体库将文件保存到这台电脑或手机。</p><div className="device-settings"><label><span>连接方式</span><input value="自动安全连接" readOnly /></label><div className="device-settings-footer"><span><i className={connected ? "online" : ""} />保存位置：NAS · {connected ? "服务正常" : "无法连接"}</span></div></div><AccountSecurity username={username} /></section>}
+        {activeTab === "settings" && (
+          <SettingsView
+            username={username}
+            connected={connected}
+            storage={storage}
+            cookieRows={cookieRows}
+            onAddCookieRow={addCookieRow}
+            onUpdateCookieRow={updateCookieRow}
+            onRemoveCookieRow={removeCookieRow}
+            onClearCookieRows={clearCookieRows}
+            onSaveCookies={() => void saveCookies()}
+            onImportCookieFile={(e) => void importCookieFile(e)}
+          />
+        )}
+      </main>
 
-        <footer><p><i /> NASFlow 服务运行中 · 已连续运行 12 天 8 小时</p><div><span>yt-dlp <b>最新版</b></span><span>gallery-dl <b>最新版</b></span><a href="#help">需要帮助？</a></div></footer>
-      </section>
-      {shareTask && <div className="subscription-modal share-modal">
-        <button className="subscription-backdrop" onClick={() => setShareTask(null)} aria-label="关闭分享管理" />
-        <section className="subscription-drawer share-drawer" role="dialog" aria-modal="true" aria-labelledby="share-title">
-          <div className="subscription-heading"><div><span>分享播放</span><h2 id="share-title">{shareTask.title}</h2><p>设置播放次数和上传流量上限，随时可以撤销链接。</p></div><button onClick={() => setShareTask(null)} aria-label="关闭">×</button></div>
-          <div className="share-create">
-            <label>最多播放次数
-              <input type="number" min={1} max={1000} value={sharePlays} onChange={(event) => setSharePlays(Math.max(1, Math.min(1000, Number(event.target.value) || 1)))} />
-            </label>
-            <small>每个新浏览器播放会占用 1 次；同一浏览器 8 小时内续播和拖动进度不重复计数。流量上限按视频大小 × 播放次数 × 1.2 自动计算，达到上限后停止播放。</small>
-            <button type="button" disabled={shareBusy} onClick={() => void createShareLink()}>{shareBusy ? "正在创建…" : "创建分享链接"}</button>
-          </div>
-          {newShareUrl && <div className="share-created"><label htmlFor="share-link">新链接（仅在创建时显示，请复制保存）</label><input id="share-link" readOnly value={newShareUrl} onFocus={(event) => event.currentTarget.select()} /><button type="button" onClick={() => void copyShareLink()}>复制链接</button></div>}
-          {shareMessage && <p className="share-message" role="status">{shareMessage}</p>}
-          <div className="share-list"><h3>链接记录</h3>
-            {!shareItems.length && <p className="share-empty">还没有创建过分享链接。</p>}
-            {shareItems.map((item) => <article key={item.id}><div><strong>{item.revoked ? "已撤销" : item.remaining_bytes <= 0 ? "流量已用完" : item.play_count >= item.max_plays ? "次数已用完" : "可播放"}</strong><small>{item.play_count} / {item.max_plays} 次 · 上传流量 {formatBytes(item.transferred_bytes)} / {formatBytes(item.byte_limit)} · {new Date(item.created_at).toLocaleString("zh-CN")}</small></div>{!item.revoked && <button type="button" onClick={() => void revokeShare(item)}>撤销</button>}</article>)}
-          </div>
-        </section>
-      </div>}
-    </main>
+      {shareTask && (
+        <ShareModal
+          task={shareTask}
+          plays={sharePlays}
+          onPlaysChange={setSharePlays}
+          items={shareItems}
+          newUrl={newShareUrl}
+          busy={shareBusy}
+          message={shareMessage}
+          onCreate={() => void createShareLink()}
+          onCopy={() => void copyShareLink()}
+          onRevoke={(item) => void revokeShare(item)}
+          onClose={() => setShareTask(null)}
+        />
+      )}
+    </div>
   );
 }

@@ -1,33 +1,191 @@
-.media-page { display: block; max-width: 1180px; margin: 0 auto; padding: 32px 24px; }
-.media-page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
-.media-brand { color: var(--ink); font-size: 24px; font-weight: 800; text-decoration: none; }
-.media-brand span { color: var(--purple); }
-.media-back, .media-message a { display: inline-block; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--purple); font-size: 14px; text-decoration: none; }
-.media-panel { padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: white; }
-.media-panel h1 { margin: 0; color: var(--ink); font-size: 22px; line-height: 1.6; overflow-wrap: anywhere; }
-.media-info, .media-resume { color: var(--muted); font-size: 13px; }
-.media-info { margin: 8px 0 22px; }
-.share-play-count { margin: -12px 0 20px; color: var(--muted); font-size: 12px; }
-.share-start { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 18px; padding: 18px; border-radius: 12px; background: #f7f5ff; }
-.share-start p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
-.share-start button { flex: none; min-height: 42px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--purple); color: white; font-size: 13px; font-weight: 700; cursor: pointer; }
-.share-start button:disabled { opacity: .65; cursor: wait; }
-.external-player { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
-.external-player button { flex: none; min-height: 40px; padding: 0 15px; border: 1px solid var(--line); border-radius: 9px; background: white; color: var(--purple); font-size: 13px; cursor: pointer; }
-.external-player span { color: var(--muted); font-size: 11px; line-height: 1.6; }
-.media-video { --plyr-color-main: var(--purple); --plyr-font-family: inherit; overflow: hidden; border-radius: 12px; background: #171521; }
-.media-video[hidden] { display: none; }
-.media-video video { width: 100%; max-height: 72vh; }
-.media-message { margin-top: 20px; padding: 22px; border-radius: 12px; background: var(--soft-purple); line-height: 1.8; }
-.media-resume { margin: 16px 0 0; }
-.media-back:focus-visible, .media-message a:focus-visible { outline: 2px solid var(--purple); outline-offset: 3px; }
+.media-page {
+  display: block;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+}
+
+.media-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.media-brand {
+  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+
+.media-brand span {
+  color: var(--accent);
+}
+
+.media-back,
+.media-message a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.media-back:hover,
+.media-message a:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-2);
+}
+
+.media-panel {
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-surface);
+}
+
+.media-panel h1 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.media-info,
+.media-resume {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.media-info {
+  margin: 8px 0 20px;
+}
+
+.share-play-count {
+  margin: -10px 0 18px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-start {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.share-start p {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.share-start button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.external-player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.external-player button {
+  flex: none;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.external-player span {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.media-video {
+  --plyr-color-main: var(--accent);
+  --plyr-font-family: inherit;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #000000;
+  border: 1px solid var(--border);
+}
+
+.media-video[hidden] {
+  display: none;
+}
+
+.media-video video {
+  width: 100%;
+  max-height: 72vh;
+}
+
+.media-message {
+  margin-top: 18px;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  line-height: 1.7;
+}
+
+.media-resume {
+  margin: 14px 0 0;
+}
+
 @media (max-width: 600px) {
-  .media-page { padding: 20px 12px; }
-  .media-panel { padding: 16px; border-radius: 14px; }
-  .media-panel h1 { font-size: 18px; }
-  .media-back { padding: 8px 10px; font-size: 12px; }
-  .share-start { align-items: stretch; flex-direction: column; }
-  .external-player { align-items: stretch; flex-direction: column; }
-  .media-video { --plyr-control-spacing: 6px; --plyr-control-icon-size: 16px; }
-  .media-video .plyr__controls .plyr__volume { min-width: 0; max-width: 64px; }
+  .media-page {
+    padding: 16px 12px 32px;
+  }
+  .media-panel {
+    padding: 16px;
+    border-radius: 14px;
+  }
+  .media-panel h1 {
+    font-size: 17px;
+  }
+  .share-start,
+  .external-player {
+    align-items: stretch;
+    flex-direction: column;
+  }
 }

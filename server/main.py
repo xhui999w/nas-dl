@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import hmac
 import mimetypes
 import os
 import re
@@ -14,10 +15,10 @@ import uuid
 import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit, parse_qs, urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,6 +33,8 @@ from server.media import file_available, resolve_task_file, video_available, vid
 from server import auth
 from server.playlists import read_playlist, speed_bytes, youtube_playlist_url
 from server.douyin_notes import note_id, redirected_note_url
+from server.capture import supported_video_page
+from server.direct_file import public_target
 
 DATA_DIR = Path(os.getenv("NASFLOW_DATA", "/data"))
 DOWNLOAD_DIR = Path(os.getenv("NASFLOW_DOWNLOADS", "/downloads"))
@@ -62,7 +65,18 @@ COOKIE_HOST_ALIASES = {
     "vt.tiktok.com": "tiktok.com",
     "fb.watch": "facebook.com",
     "twitter.com": "x.com",
+    "m.toutiao.com": "toutiao.com",
+    "snssdk.com": "toutiao.com",
 }
+COOKIE_MIRROR_DOMAINS: dict[str, tuple[str, ...]] = {
+    "x.com": ("x.com", "twitter.com"),
+    "twitter.com": ("x.com", "twitter.com"),
+    "douyin.com": ("douyin.com", "iesdouyin.com"),
+    "toutiao.com": ("toutiao.com", "snssdk.com"),
+}
+SUBSCRIPTION_MAX_SCAN = max(20, min(int(os.getenv("NASFLOW_SUBSCRIPTION_MAX_SCAN", "150")), 1000))
+scheduler_stop = threading.Event()
+scheduler_thread: threading.Thread | None = None
 
 
 def utcnow() -> datetime:
@@ -125,6 +139,7 @@ class Subscription(SQLModel, table=True):
     url: str
     enabled: bool = True
     interval_minutes: int = 360
+    lookback_days: int = 30
     quality: str = "best"
     folder: str = "订阅"
     last_checked_at: datetime | None = None
@@ -185,6 +200,11 @@ class CreateTask(BaseModel):
     save_to_obsidian: bool = False
 
 
+class CaptureTask(BaseModel):
+    url: str = Field(min_length=8, max_length=4096)
+    kind: Literal["video", "video-file", "document"]
+
+
 class StartCollection(BaseModel):
     task_ids: list[str] | None = Field(default=None, max_length=10000)
 
@@ -193,8 +213,20 @@ class CreateSubscription(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     url: str = Field(min_length=8, max_length=4096)
     interval_minutes: int = Field(default=360, ge=15, le=43200)
+    lookback_days: int = Field(default=30, ge=0, le=3650)
     quality: Literal["best", "4k", "1080p", "audio"] = "best"
     folder: str = "订阅"
+    sync_immediately: bool = False
+
+
+class UpdateSubscription(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    url: str | None = Field(default=None, min_length=8, max_length=4096)
+    interval_minutes: int | None = Field(default=None, ge=15, le=43200)
+    lookback_days: int | None = Field(default=None, ge=0, le=3650)
+    quality: Literal["best", "4k", "1080p", "audio"] | None = None
+    folder: str | None = None
+    enabled: bool | None = None
 
 
 class SettingsPayload(BaseModel):
@@ -229,7 +261,7 @@ class DownloadEntriesPayload(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=200)
 
 
-app = FastAPI(title="NASFlow API", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="LinkHarbor API", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.getenv("NASFLOW_CORS", "*").split(","),
@@ -265,8 +297,14 @@ async def protect_management(request: Request, call_next):
         expected_host = request.headers.get("x-forwarded-host", request.headers.get("host", ""))
         expected_scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
         if origin and origin != f"{expected_scheme}://{expected_host}":
-            return JSONResponse({"detail": "请求来源不匹配，请在 NASFlow 页面操作"}, status_code=403)
-    if not public_api_request(request.url.path, request.method):
+            return JSONResponse({"detail": "请求来源不匹配，请在拾链页面操作"}, status_code=403)
+    if request.url.path == "/api/integrations/link2obsidian/tasks" and request.method == "POST":
+        token = os.getenv("NASFLOW_LINK2OBSIDIAN_TOKEN", "")
+        provided = request.headers.get("authorization", "")
+        if len(token) < 32 or not hmac.compare_digest(provided.encode(), f"Bearer {token}".encode()):
+            return JSONResponse({"detail": "下载集成未启用或凭据无效"}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
+    elif not public_api_request(request.url.path, request.method):
         username = auth.session_username(engine, request.cookies.get(auth.COOKIE_NAME))
         if not username:
             return JSONResponse({"detail": "请先登录管理员账号"}, status_code=401,
@@ -366,6 +404,10 @@ def platform_for_url(url: str) -> str:
         return "bilibili"
     if "youtube.com" in host or "youtu.be" in host:
         return "youtube"
+    if "douyin.com" in host or "iesdouyin.com" in host:
+        return "douyin"
+    if "toutiao.com" in host or "snssdk.com" in host:
+        return "toutiao"
     if "instagram.com" in host:
         return "instagram"
     if host == "x.com" or host.endswith(".x.com") or "twitter.com" in host:
@@ -379,6 +421,10 @@ def cookie_file_for_url(url: str) -> Path | None:
     for short_host, canonical_host in COOKIE_HOST_ALIASES.items():
         if host == short_host or host.endswith(f".{short_host}"):
             candidate_hosts.add(canonical_host)
+    for base_host in list(candidate_hosts):
+        for canonical, mirrors in COOKIE_MIRROR_DOMAINS.items():
+            if base_host == canonical or base_host.endswith(f".{canonical}"):
+                candidate_hosts.update(mirrors)
     with Session(engine) as session:
         row = session.get(Setting, "cookies")
     if not row:
@@ -387,19 +433,24 @@ def cookie_file_for_url(url: str) -> Path | None:
         payload = CookiesPayload.model_validate_json(row.value)
     except Exception:
         return None
-    match = next((rule for rule in payload.rules if any(candidate == rule.domain or candidate.endswith(f".{rule.domain}") for candidate in candidate_hosts)), None)
+    match = next(
+        (rule for rule in payload.rules if any(candidate == rule.domain or candidate.endswith(f".{rule.domain}") for candidate in candidate_hosts)),
+        None,
+    )
     if not match:
         return None
     cookie_dir = DATA_DIR / "cookies"
     cookie_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     cookie_path = cookie_dir / f"{hashlib.sha256(match.domain.encode()).hexdigest()[:16]}.txt"
+    domains = COOKIE_MIRROR_DOMAINS.get(match.domain, (match.domain,))
     lines = ["# Netscape HTTP Cookie File"]
     for part in match.cookie.replace("\r", "").replace("\n", "").split(";"):
         if "=" not in part:
             continue
         name, value = part.strip().split("=", 1)
         if name:
-            lines.append(f".{match.domain}\tTRUE\t/\tTRUE\t2147483647\t{name}\t{value}")
+            for domain in domains:
+                lines.append(f".{domain}\tTRUE\t/\tTRUE\t2147483647\t{name}\t{value}")
     if len(lines) == 1:
         return None
     cookie_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -567,6 +618,31 @@ def parse_progress(line: str) -> tuple[float | None, str | None, str | None]:
     return percent, speed_match.group(1) if speed_match else None, eta_match.group(1) if eta_match else None
 
 
+def subscription_lookback_days(subscription_id: str | None) -> int:
+    if not subscription_id:
+        return 0
+    try:
+        with Session(engine) as session:
+            sub = session.get(Subscription, subscription_id)
+            return max(0, int(sub.lookback_days)) if sub else 0
+    except Exception:
+        return 0
+
+
+def gallery_date_filter(lookback_days: int, now: datetime | None = None) -> str | None:
+    if lookback_days <= 0:
+        return None
+    cutoff = (now or utcnow()) - timedelta(days=lookback_days)
+    return f"not locals().get('date') or date >= datetime({cutoff.year}, {cutoff.month}, {cutoff.day})"
+
+
+def ytdlp_dateafter(lookback_days: int, now: datetime | None = None) -> str | None:
+    if lookback_days <= 0:
+        return None
+    cutoff = (now or utcnow()) - timedelta(days=lookback_days)
+    return cutoff.strftime("%Y%m%d")
+
+
 def build_command(task: Task) -> tuple[list[str], Path]:
     target = DOWNLOAD_DIR / safe_folder(task.folder)
     if task.collection_id:
@@ -576,8 +652,12 @@ def build_command(task: Task) -> tuple[list[str], Path]:
             raise ValueError("合集不存在")
         target = DOWNLOAD_DIR / "合集" / (collection.folder_name or f"{safe_folder(collection.title)[:100]} [{collection.id[:8]}]")
     target.mkdir(parents=True, exist_ok=True)
+    if task.engine in {"document", "video-file"}:
+        return [sys.executable, "-m", "server.direct_file", "--url", task.url,
+                "--target", str(target), "--task-id", task.id, "--kind", task.engine], target
     cookie_file = cookie_file_for_url(task.url)
     proxy = configured_proxy()
+    lookback = subscription_lookback_days(task.subscription_id)
     if task.engine == "yt-dlp" and note_id(task.url):
         command = [sys.executable, "-m", "server.douyin_notes", "--url", task.url, "--target", str(target)]
         if cookie_file:
@@ -593,6 +673,10 @@ def build_command(task: Task) -> tuple[list[str], Path]:
             archive_dir = DATA_DIR / "archives"
             archive_dir.mkdir(parents=True, exist_ok=True)
             command += ["--download-archive", str(archive_dir / f"{task.subscription_id}.txt")]
+            command += ["--range", f"1-{SUBSCRIPTION_MAX_SCAN}"]
+            date_expr = gallery_date_filter(lookback)
+            if date_expr:
+                command += ["--filter", date_expr]
         if cookie_file:
             command += ["--cookies", str(cookie_file)]
         command.append(task.url)
@@ -641,7 +725,16 @@ def build_command(task: Task) -> tuple[list[str], Path]:
     elif task.subscription_id:
         archive_dir = DATA_DIR / "archives"
         archive_dir.mkdir(parents=True, exist_ok=True)
-        command += ["--download-archive", str(archive_dir / f"{task.subscription_id}.txt"), "--lazy-playlist"]
+        command += [
+            "--download-archive",
+            str(archive_dir / f"{task.subscription_id}.txt"),
+            "--lazy-playlist",
+            "--playlist-end",
+            str(SUBSCRIPTION_MAX_SCAN),
+        ]
+        dateafter = ytdlp_dateafter(lookback)
+        if dateafter:
+            command += ["--dateafter", dateafter]
     else:
         command.append("--no-playlist")
     if shutil.which("ffmpeg"):
@@ -690,12 +783,12 @@ def write_obsidian_note(task_id: str) -> None:
             "file_size": size,
             "downloaded_at": downloaded_at,
             "nasflow_task_id": task.id,
-            "tags": ["NASFlow", "视频收藏"],
+            "tags": ["拾链", "视频收藏"],
         }
         yaml_lines = ["---"]
         for key, value in frontmatter.items():
             yaml_lines.append(f"{key}: {json.dumps(value, ensure_ascii=False)}")
-        yaml_lines += ["---", "", f"# {task.title}", "", f"- 来源平台：{platform_for_url(task.url)}", f"- 原始链接：[打开原页面]({task.url})", f"- NAS 视频：`{public_video_path}`", f"- 文件大小：{round(size / 1024 / 1024, 1)} MB", f"- 下载时间：{downloaded_at}", "", "> 视频文件由 NASFlow 单独保存在 NAS 媒体库中，本笔记不复制视频本体。", ""]
+        yaml_lines += ["---", "", f"# {task.title}", "", f"- 来源平台：{platform_for_url(task.url)}", f"- 原始链接：[打开原页面]({task.url})", f"- NAS 视频：`{public_video_path}`", f"- 文件大小：{round(size / 1024 / 1024, 1)} MB", f"- 下载时间：{downloaded_at}", "", "> 视频文件保存在拾链的 NAS 媒体目录。", ""]
         note_path.write_text("\n".join(yaml_lines), encoding="utf-8")
         update_task(task_id, obsidian_note_path=str(note_path), obsidian_error=None)
     except Exception as exc:
@@ -786,8 +879,14 @@ def dispatch(task_id: str) -> None:
 
 
 def migrate_schema() -> None:
-    columns = {column["name"] for column in inspect(engine).get_columns("task")}
-    share_columns = {column["name"] for column in inspect(engine).get_columns("mediashare")}
+    inspector = inspect(engine)
+    columns = {column["name"] for column in inspector.get_columns("task")}
+    share_columns = {column["name"] for column in inspector.get_columns("mediashare")}
+    subscription_columns = (
+        {column["name"] for column in inspector.get_columns("subscription")}
+        if inspector.has_table("subscription")
+        else None
+    )
     additions = {
         "quality": "TEXT NOT NULL DEFAULT 'best'",
         "folder": "TEXT NOT NULL DEFAULT '自动分类'",
@@ -815,10 +914,56 @@ def migrate_schema() -> None:
         for name, definition in share_additions.items():
             if name not in share_columns:
                 connection.exec_driver_sql(f"ALTER TABLE mediashare ADD COLUMN {name} {definition}")
+        if subscription_columns is not None and "lookback_days" not in subscription_columns:
+            connection.exec_driver_sql("ALTER TABLE subscription ADD COLUMN lookback_days INTEGER NOT NULL DEFAULT 30")
+
+
+def run_due_subscriptions(now: datetime | None = None) -> list[Task]:
+    current = now or utcnow()
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    with Session(engine) as session:
+        items = list(session.exec(select(Subscription).where(Subscription.enabled == True)).all())  # noqa: E712
+        platform_row = session.get(Setting, "subscription_platforms")
+        active_sub_ids = set(
+            session.exec(
+                select(Task.subscription_id).where(
+                    Task.subscription_id != None,  # noqa: E711
+                    Task.status.in_(["queued", "running"]),
+                )
+            ).all()
+        )
+    switches: dict[str, bool] = {}
+    if platform_row:
+        try:
+            switches = PlatformSyncPayload.model_validate_json(platform_row.value).enabled
+        except Exception:
+            switches = {}
+    created: list[Task] = []
+    for item in items:
+        if not switches.get(platform_for_url(item.url), True):
+            continue
+        if item.id in active_sub_ids:
+            continue
+        anchor = item.last_checked_at or item.created_at
+        if anchor.tzinfo is None:
+            anchor = anchor.replace(tzinfo=timezone.utc)
+        if (current - anchor).total_seconds() >= max(15, item.interval_minutes) * 60:
+            created.append(create_subscription_sync_task(item))
+    return created
+
+
+def subscription_scheduler_loop() -> None:
+    while not scheduler_stop.wait(60):
+        try:
+            run_due_subscriptions()
+        except Exception:
+            pass
 
 
 @app.on_event("startup")
 def on_startup() -> None:
+    global scheduler_thread
     SQLModel.metadata.create_all(engine)
     migrate_schema()
     auth.initialize_admin(engine, DATA_DIR)
@@ -837,10 +982,20 @@ def on_startup() -> None:
         dispatch(task_id)
     for collection_id in catalog_ids:
         dispatch_catalog(collection_id)
+    if os.getenv("NASFLOW_SUBSCRIPTION_SCHEDULER", "1") != "0":
+        scheduler_stop.clear()
+        if scheduler_thread is None or not scheduler_thread.is_alive():
+            scheduler_thread = threading.Thread(
+                target=subscription_scheduler_loop,
+                name="nasflow-subscription-scheduler",
+                daemon=True,
+            )
+            scheduler_thread.start()
 
 
 @app.on_event("shutdown")
 def on_shutdown() -> None:
+    scheduler_stop.set()
     with process_lock:
         running = list(processes.values())
     for process in running:
@@ -1446,9 +1601,36 @@ def create_task(payload: CreateTask) -> Task:
         raise HTTPException(422, "请输入有效的 HTTP/HTTPS 链接")
     if youtube_playlist_url(payload.url):
         raise HTTPException(422, "这是 YouTube 合集链接，请通过新版下载中心读取合集目录")
+    return enqueue_task(payload, choose_engine(payload.url, payload.kind))
+
+
+@app.post("/api/integrations/link2obsidian/tasks", status_code=201)
+def accept_capture(payload: CaptureTask) -> dict[str, str]:
+    try:
+        public_target(payload.url)
+        if payload.kind == "video" and not supported_video_page(payload.url):
+            raise ValueError("请使用受支持的公开单条视频链接")
+    except (OSError, ValueError) as error:
+        raise HTTPException(422, str(error)) from error
+    url = payload.url
+    if payload.kind == "video":
+        parsed = urlsplit(url)
+        # Keep only the video identifier. Playlist, redirect and tracking
+        # parameters belong to the original share, not the download job.
+        query = urlencode({"v": parse_qs(parsed.query)["v"][0]}) if parsed.path == "/watch" else ""
+        host = parsed.hostname
+        if host == "toutiao.com":
+            host = "www.toutiao.com"
+        url = urlunsplit(("https", host, parsed.path, query, ""))
+    task = enqueue_task(CreateTask(url=url, folder="文档" if payload.kind == "document" else "视频"),
+                        "yt-dlp" if payload.kind == "video" else payload.kind)
+    return {"id": task.id, "status": "queued"}
+
+
+def enqueue_task(payload: CreateTask, task_engine: str) -> Task:
     task = Task(
         url=payload.url,
-        engine=choose_engine(payload.url, payload.kind),
+        engine=task_engine,
         quality=payload.quality,
         folder=safe_folder(payload.folder),
         save_to_obsidian=payload.save_to_obsidian,
@@ -1541,12 +1723,54 @@ def list_subscriptions() -> list[Subscription]:
 def create_subscription(payload: CreateSubscription) -> Subscription:
     if not valid_url(payload.url):
         raise HTTPException(422, "请输入有效的订阅链接")
-    item = Subscription(**payload.model_dump(exclude={"folder"}), folder=safe_folder(payload.folder))
+    item = Subscription(
+        **payload.model_dump(exclude={"folder", "sync_immediately"}),
+        folder=safe_folder(payload.folder),
+    )
     with Session(engine) as session:
         session.add(item)
         session.commit()
         session.refresh(item)
+        if payload.sync_immediately:
+            session.expunge(item)
+    if payload.sync_immediately:
+        create_subscription_sync_task(item)
+        with Session(engine) as session:
+            refreshed = session.get(Subscription, item.id)
+            if refreshed:
+                return refreshed
+    return item
+
+
+@app.patch("/api/subscriptions/{subscription_id}", response_model=Subscription)
+def update_subscription(subscription_id: str, payload: UpdateSubscription) -> Subscription:
+    updates = payload.model_dump(exclude_unset=True)
+    if "url" in updates and not valid_url(updates["url"]):
+        raise HTTPException(422, "请输入有效的订阅链接")
+    if "folder" in updates and updates["folder"] is not None:
+        updates["folder"] = safe_folder(updates["folder"])
+    with Session(engine) as session:
+        item = session.get(Subscription, subscription_id)
+        if not item:
+            raise HTTPException(404, "订阅不存在")
+        for key, value in updates.items():
+            if value is not None:
+                setattr(item, key, value)
+        session.add(item)
+        session.commit()
+        session.refresh(item)
         return item
+
+
+@app.delete("/api/subscriptions/{subscription_id}")
+def delete_subscription(subscription_id: str) -> dict[str, bool]:
+    with Session(engine) as session:
+        item = session.get(Subscription, subscription_id)
+        if not item:
+            raise HTTPException(404, "订阅不存在")
+        session.delete(item)
+        session.commit()
+    return {"deleted": True}
 
 
 def create_subscription_sync_task(item: Subscription) -> Task:
@@ -1632,6 +1856,40 @@ def save_subscription_platforms(payload: PlatformSyncPayload) -> PlatformSyncPay
     return saved
 
 
+def parse_gallery_entries(raw_json: str) -> list[SubscriptionEntry]:
+    try:
+        items = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(items, list):
+        return []
+    entries: list[SubscriptionEntry] = []
+    seen: set[str] = set()
+    for record in items:
+        if not isinstance(record, list) or len(record) < 2:
+            continue
+        meta = record[-1]
+        if not isinstance(meta, dict):
+            continue
+        tweet_id = str(meta.get("tweet_id") or meta.get("id") or "")
+        author = meta.get("author") or meta.get("user") or {}
+        handle = author.get("name") if isinstance(author, dict) else ""
+        post_url = meta.get("post_url") or meta.get("webpage_url") or (
+            f"https://x.com/{handle}/status/{tweet_id}" if tweet_id and handle else
+            f"https://x.com/i/web/status/{tweet_id}" if tweet_id else ""
+        )
+        if not post_url or not str(post_url).startswith(("http://", "https://")):
+            continue
+        key = tweet_id or str(post_url)
+        if key in seen:
+            continue
+        seen.add(key)
+        raw_title = str(meta.get("content") or meta.get("title") or meta.get("description") or "").strip()
+        title = re.sub(r"\s+", " ", raw_title)[:120] or f"帖子 {tweet_id}"
+        entries.append(SubscriptionEntry(id=key, title=title, url=str(post_url), duration=meta.get("duration")))
+    return entries
+
+
 @app.get("/api/subscriptions/{subscription_id}/entries", response_model=list[SubscriptionEntry])
 def list_subscription_entries(subscription_id: str) -> list[SubscriptionEntry]:
     with Session(engine) as session:
@@ -1639,13 +1897,44 @@ def list_subscription_entries(subscription_id: str) -> list[SubscriptionEntry]:
         if not item:
             raise HTTPException(404, "订阅不存在")
         session.expunge(item)
-    command = [sys.executable, "-m", "yt_dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "100", item.url]
     cookie_file = cookie_file_for_url(item.url)
-    if cookie_file:
-        command[3:3] = ["--cookies", str(cookie_file)]
     proxy = configured_proxy()
+    engine_name = choose_engine(item.url, "auto")
+    if engine_name == "gallery-dl":
+        command = [sys.executable, "-m", "gallery_dl", "--simulate", "--dump-json", "--range", "1-40"]
+        date_expr = gallery_date_filter(item.lookback_days)
+        if date_expr:
+            command += ["--filter", date_expr]
+        if cookie_file:
+            command += ["--cookies", str(cookie_file)]
+        if proxy:
+            command += ["--proxy", proxy]
+        command.append(item.url)
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        )
+        if result.returncode != 0:
+            raise HTTPException(502, (result.stderr or "读取收藏目录失败，请检查 Cookie 是否有效")[-600:])
+        return parse_gallery_entries(result.stdout)
+
+    command = [sys.executable, "-m", "yt_dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "100"]
+    host = (urlparse(item.url).hostname or "").lower()
+    if any(host == domain or host.endswith("." + domain) for domain in ("douyin.com", "iesdouyin.com")):
+        command += ["--plugin-dirs", str(Path(__file__).resolve().parent / "plugins")]
+    dateafter = ytdlp_dateafter(item.lookback_days)
+    if dateafter:
+        command += ["--dateafter", dateafter]
+    if cookie_file:
+        command += ["--cookies", str(cookie_file)]
     if proxy:
-        command[3:3] = ["--proxy", proxy]
+        command += ["--proxy", proxy]
+    command.append(item.url)
     result = subprocess.run(
         command,
         capture_output=True,

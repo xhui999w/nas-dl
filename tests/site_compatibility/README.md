@@ -1,6 +1,6 @@
 # Site compatibility tests
 
-This suite exercises the same downloader engines used by NASFlow without using
+This suite exercises the same downloader engines used by 拾链 without using
 private credentials. It persists each case immediately to `results.json`, so an
 interrupted run can resume with `--resume`.
 

@@ -62,6 +62,25 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(response.json()[0]["output_path"], self.video.name)
         self.assertNotIn(str(self.root), response.text)
 
+    def test_capture_bearer_can_only_submit_downloads(self):
+        token = "test-service-token-" + "x" * 32
+        payload = {"url": "https://example.com/report.pdf", "kind": "document"}
+        url = "/api/integrations/link2obsidian/tasks"
+        with patch.dict(os.environ, {"NASFLOW_LINK2OBSIDIAN_TOKEN": token}), \
+                patch.object(main, "public_target"), patch.object(main, "dispatch") as dispatch, \
+                TestClient(main.app) as service_client:
+            self.assertEqual(self.client.post(url, json=payload).status_code, 401)
+            headers = {"Authorization": f"Bearer {token}"}
+            self.assertEqual(service_client.get("/api/tasks", headers=headers).status_code, 401)
+            created = service_client.post(url, json=payload, headers=headers)
+            self.assertEqual(created.status_code, 201, created.text)
+            task_id = created.json()["id"]
+            dispatch.assert_called_once_with(task_id)
+            with Session(self.engine) as session:
+                task = session.get(main.Task, task_id)
+                self.assertEqual((task.engine, task.folder), ("document", "文档"))
+                self.assertIn("server.direct_file", main.build_command(task)[0])
+
     def test_file_availability_changes_when_deleted_and_restored(self):
         self.assertTrue(self.client.get(f"/api/tasks/{self.id}").json()["file_available"])
         self.video.unlink()
@@ -181,13 +200,21 @@ class MediaTests(unittest.TestCase):
 
     def test_cross_origin_mutation_is_blocked_and_https_cookies_are_secure(self):
         self.assertEqual(self.client.post(f"/api/tasks/{self.id}/cancel", headers={"Origin": "https://untrusted.example"}).status_code, 403)
-        response = self.client.post("/api/auth/login", json={"username": "test-admin", "password": "test-admin-password"},
-                                    headers={"Origin": "https://nas.example", "X-Forwarded-Host": "nas.example", "X-Forwarded-Proto": "https"})
+        login_time = 1_800_000_000
+        with patch("server.auth.time.time", return_value=login_time):
+            response = self.client.post("/api/auth/login", json={"username": "test-admin", "password": "test-admin-password"},
+                                        headers={"Origin": "https://nas.example", "X-Forwarded-Host": "nas.example", "X-Forwarded-Proto": "https"})
         self.assertEqual(response.status_code, 200)
         cookie = response.headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("secure", cookie)
         self.assertIn("samesite=lax", cookie)
+        duration = 60 * 24 * 60 * 60
+        self.assertIn(f"max-age={duration}", cookie)
+        token = response.cookies[main.auth.COOKIE_NAME]
+        with Session(self.engine) as session:
+            saved = session.get(main.auth.AdminSession, main.auth.token_hash(token))
+            self.assertEqual(saved.expires_at, login_time + duration)
 
     def test_tampered_and_expired_admin_sessions_are_rejected(self):
         token = self.client.cookies.get(main.auth.COOKIE_NAME)

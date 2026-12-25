@@ -11,7 +11,7 @@ from sqlalchemy import delete
 from sqlmodel import Field, Session, SQLModel
 
 COOKIE_NAME = "nasflow_admin"
-SESSION_SECONDS = 7 * 24 * 60 * 60
+SESSION_SECONDS = 60 * 24 * 60 * 60
 PASSWORD_ITERATIONS = 600_000
 
 
